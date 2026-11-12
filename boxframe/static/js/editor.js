@@ -3306,10 +3306,9 @@ function editorApp() {
         async doImportAscii() {
             const ascii = this.asciiInput.trim();
             if (!ascii) return;
-            const layoutId = this.store.layoutId;
-            if (layoutId) {
+            if (this.layoutId) {
                 try {
-                    const resp = await fetch(`/api/layouts/${layoutId}/import-ascii`, {
+                    const resp = await fetch(`/api/layouts/${this.layoutId}/import-ascii`, {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({ ascii: ascii, mode: this.asciiMode }),

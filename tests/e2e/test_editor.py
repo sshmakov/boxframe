@@ -3570,3 +3570,67 @@ def test_move_order_same_order_move_down(page: Page):
     # B should now be below A
     expect(tree.nth(0)).to_have_attribute("data-coords", "2,2")
     expect(tree.nth(1)).to_have_attribute("data-coords", "14,2")
+
+
+# ── Import ASCII (paste pseudographics → blocks) ──────────────────────
+
+
+ASCII_BOX = "┌──────────┐\n│  hello   │\n└──────────┘"
+
+
+def test_web_editor_import_ascii_replaces_blocks(page: Page):
+    """Import ASCII replaces existing blocks with parsed ones."""
+    layout_id, _ = _create_project_with_block(page)
+
+    page.locator("button.ascii-import-btn").click()
+    expect(page.locator(".modal__panel h3")).to_have_text("Import ASCII")
+    page.locator(".ascii-import-area").fill(ASCII_BOX)
+    page.locator(".modal__actions .btn-primary").click()
+
+    blocks = None
+    for _ in range(20):
+        r = requests.get(f"{BASE_URL}/api/layouts/{layout_id}", timeout=5)
+        blocks = r.json()["blocks"]
+        if len(blocks) == 1:
+            break
+        page.wait_for_timeout(100)
+    assert blocks is not None and len(blocks) == 1
+    assert blocks[0]["block_type"] == "box"
+
+
+def test_web_editor_import_ascii_add_mode(page: Page):
+    """Import ASCII in add-mode appends parsed blocks alongside existing."""
+    layout_id, existing_id = _create_project_with_block(page)
+
+    page.locator("button.ascii-import-btn").click()
+    page.wait_for_selector(".ascii-import-area")
+    page.evaluate("""() => {
+        const el = document.querySelector('[x-data]');
+        el._x_dataStack[0].asciiMode = 'add';
+    }""")
+    page.locator(".ascii-import-area").fill(ASCII_BOX)
+    page.locator(".modal__actions .btn-primary").click()
+
+    blocks = None
+    for _ in range(20):
+        r = requests.get(f"{BASE_URL}/api/layouts/{layout_id}", timeout=5)
+        blocks = r.json()["blocks"]
+        if len(blocks) == 2:
+            break
+        page.wait_for_timeout(100)
+    assert blocks is not None and len(blocks) == 2
+    assert any(b["id"] == existing_id for b in blocks)
+
+
+def test_static_editor_import_ascii(page: Page):
+    """Static editor: Import ASCII button parses art locally, blocks appear."""
+    page.goto(f"{BASE_URL}/static/editor/index.html")
+    expect(page.locator(".block-preview")).to_have_count(0)
+
+    page.locator("button.ascii-import-btn").click()
+    expect(page.locator(".modal__panel h3")).to_have_text("Import ASCII")
+    page.locator(".ascii-import-area").fill(ASCII_BOX)
+    page.locator(".modal__actions .btn-primary").click()
+
+    expect(page.locator(".block-preview")).to_have_count(1, timeout=5000)
+
