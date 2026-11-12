@@ -2156,3 +2156,76 @@ def test_move_layouts_preserves_blocks(client: TestClient):
     r = client.get(f"/api/layouts/{layout_id}")
     assert len(r.json()["blocks"]) == 1
     assert r.json()["blocks"][0]["content"] == "hello"
+
+
+# ── import-ascii endpoint ───────────────────────────────────────────
+
+def test_import_ascii_replaces_blocks(client: TestClient):
+    """Import ASCII into an existing layout (replace mode)."""
+    _, layout_id = _create_project_with_layout(client)
+    # Put one block first
+    client.post(f"/api/layouts/{layout_id}/blocks", json={
+        "block_type": "box", "x": 0, "y": 0, "width": 5, "height": 3,
+    })
+    ascii_input = "┌───┐   ┌───┐\n│   │   │   │\n└───┘   └───┘"
+    r = client.post(f"/api/layouts/{layout_id}/import-ascii", json={
+        "ascii": ascii_input, "mode": "replace",
+    })
+    assert r.status_code == 200
+    blocks = r.json()["blocks"]
+    assert len(blocks) == 2
+    assert all(b["block_type"] == "box" for b in blocks)
+
+
+def test_import_ascii_add_mode(client: TestClient):
+    """Import ASCII in add mode preserves existing blocks."""
+    _, layout_id = _create_project_with_layout(client)
+    client.post(f"/api/layouts/{layout_id}/blocks", json={
+        "block_type": "hline", "x": 0, "y": 0, "width": 10, "height": 1,
+    })
+    ascii_input = "┌───┐\n│   │\n└───┘"
+    r = client.post(f"/api/layouts/{layout_id}/import-ascii", json={
+        "ascii": ascii_input, "mode": "add",
+    })
+    assert r.status_code == 200
+    blocks = r.json()["blocks"]
+    assert len(blocks) == 2  # existing hline + new box
+    types = {b["block_type"] for b in blocks}
+    assert "hline" in types and "box" in types
+
+
+def test_import_ascii_empty_input(client: TestClient):
+    """Empty ASCII input returns 400."""
+    _, layout_id = _create_project_with_layout(client)
+    r = client.post(f"/api/layouts/{layout_id}/import-ascii", json={
+        "ascii": "   ", "mode": "replace",
+    })
+    assert r.status_code == 400
+
+
+def test_import_ascii_not_found(client: TestClient):
+    """Import into nonexistent layout returns 404."""
+    r = client.post("/api/layouts/fake-id/import-ascii", json={
+        "ascii": "┌─┐\n└─┘", "mode": "replace",
+    })
+    assert r.status_code == 404
+
+
+def test_import_ascii_nested_blocks(client: TestClient):
+    """Nested ASCII produces parent-child relationship."""
+    _, layout_id = _create_project_with_layout(client)
+    ascii_input = (
+        "┌─────────┐\n"
+        "│ ┌───┐   │\n"
+        "│ │   │   │\n"
+        "│ └───┘   │\n"
+        "└─────────┘"
+    )
+    r = client.post(f"/api/layouts/{layout_id}/import-ascii", json={
+        "ascii": ascii_input, "mode": "replace",
+    })
+    assert r.status_code == 200
+    blocks = r.json()["blocks"]
+    assert len(blocks) == 2
+    children = [b for b in blocks if b["parent_id"] is not None]
+    assert len(children) == 1

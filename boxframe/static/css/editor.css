@@ -946,3 +946,52 @@ body.file-drop-active::after {
         max-height: 45vh;
     }
 }
+
+/* ── ASCII Import modal ──────────────────────────────────── */
+.modal {
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.6);
+}
+.modal__panel {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 20px;
+    width: min(600px, 90vw);
+    max-width: 600px;
+}
+.modal__panel h3 {
+    margin: 0 0 8px;
+}
+.modal__hint {
+    color: var(--text-muted);
+    margin: 0 0 12px;
+    font-size: 0.9em;
+}
+.ascii-import-area {
+    width: 100%;
+    font-family: monospace;
+    font-size: 13px;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 8px;
+    resize: vertical;
+    box-sizing: border-box;
+}
+.modal__actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-top: 12px;
+}
+.modal__actions label {
+    font-size: 0.9em;
+    cursor: pointer;
+}
