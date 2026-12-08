@@ -1,0 +1,55 @@
+name: E2E (desktop + mobile)
+
+# Этап 0 — фиксация baseline (issue #3): e2e-набор, включая мобильные
+# профили (iPhone 13 / Pixel 7, portrait + landscape), прогоняется на PR
+# в develop и на push в develop. Отдельный job (не в publish.yml): e2e
+# требует запущенного сервера и браузера, а publish запускается по тегу.
+#
+# e2e запускаются ОТДЕЛЬНО от unit/API тестов: playwright sync API
+# конфликтует с pytest-asyncio в одном процессе (см. AGENTS.md).
+
+on:
+  push:
+    branches: ["develop"]
+  pull_request:
+    branches: ["develop"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+
+      - name: Install Playwright Chromium
+        run: python -m playwright install --with-deps chromium
+
+      - name: Start server
+        run: |
+          nohup uvicorn boxframe.main:app --host 127.0.0.1 --port 8000 > server.log 2>&1 &
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/ > /dev/null; then
+              echo "server is up"; exit 0
+            fi
+            sleep 1
+          done
+          echo "server did not start:"; cat server.log; exit 1
+
+      - name: Run e2e tests (desktop + mobile profiles)
+        run: pytest tests/e2e/ -v
+
+      - name: Show server log on failure
+        if: failure()
+        run: cat server.log
