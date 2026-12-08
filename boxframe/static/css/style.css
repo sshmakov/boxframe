@@ -20,18 +20,38 @@ body {
     background: var(--bg);
     color: var(--text);
     line-height: 1.6;
+    /* dvh с фолбэком на vh (см. .editor-root в editor.css): страница не
+       оказывается короче динамического viewport мобильного браузера */
     min-height: 100vh;
+    min-height: 100dvh;
 }
 
 a { color: var(--accent); text-decoration: none; }
 a:hover { color: var(--accent-hover); }
 
 /* ── Header ────────────────────────────────────────────── */
+/* Safe-area: обход выреза/статус-бара при viewport-fit=cover (env() = 0
+   на устройствах без inset'ов и на десктопе). Базовые отступы — в
+   переменных, чтобы media-запросы меняли только значения и не теряли
+   env()-надбавку. */
+:root {
+    --page-header-pad-x: 24px;
+    --page-header-pad-y: 12px;
+    --container-pad-x: 24px;
+    --container-pad-y: 24px;
+}
+
 .header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 12px 24px;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding:
+        calc(var(--page-header-pad-y) + env(safe-area-inset-top))
+        calc(var(--page-header-pad-x) + env(safe-area-inset-right))
+        calc(var(--page-header-pad-y) + env(safe-area-inset-bottom))
+        calc(var(--page-header-pad-x) + env(safe-area-inset-left));
     border-bottom: 1px solid var(--border);
     background: var(--bg-card);
 }
@@ -55,7 +75,7 @@ a:hover { color: var(--accent-hover); }
 .container {
     max-width: 1200px;
     margin: 0 auto;
-    padding: 24px;
+    padding: var(--container-pad-y) var(--container-pad-x);
 }
 
 /* Full-bleed container for app-like pages (editor) */
@@ -274,10 +294,38 @@ pre {
     line-height: 1.5;
 }
 
-/* ── Responsive ────────────────────────────────────────── */
-@media (max-width: 768px) {
-    .container { padding: 16px; }
+/* ── Responsive ───────────────────────────────────────────
+   Брейкпоинты — соглашение в начале editor.css (xs ≤480, sm ≤767,
+   md 768–1023, lg ≥1024). Прежний порог 768px сдвинут на 767px,
+   чтобы ширина 768 (iPad portrait) попадала в диапазон md. ─────── */
+
+/* sm: телефон portrait/landscape и маленький планшет */
+@media (max-width: 767px) {
+    :root {
+        --container-pad-x: 16px;
+        --container-pad-y: 16px;
+    }
     .grid { grid-template-columns: 1fr; }
     .form-row { flex-direction: column; align-items: stretch; }
     .input-sm { width: 100%; }
+}
+
+/* xs: маленький телефон (iPhone SE) — плотнее типографика/отступы */
+@media (max-width: 480px) {
+    :root {
+        --container-pad-x: 12px;
+        --container-pad-y: 12px;
+        --page-header-pad-x: 16px;
+        --page-header-pad-y: 10px;
+    }
+    h1 { font-size: 20px; }
+}
+
+/* md: планшет — контейнер чуть уже поля, карточки в 2 колонки */
+@media (min-width: 768px) and (max-width: 1023px) {
+    :root {
+        --container-pad-x: 20px;
+        --container-pad-y: 20px;
+    }
+    .grid { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
 }

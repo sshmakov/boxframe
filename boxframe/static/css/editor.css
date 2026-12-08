@@ -1,16 +1,50 @@
+/* ── Breakpoint system (Этап 0, issue #3) ─────────────────
+   Единое соглашение по брейкпоинтам для всех мобильных работ (роадмап #2,
+   этапы #4–#7). CSS custom properties недоступны внутри @media, поэтому
+   брейкпоинты зафиксированы здесь как комментарий-соглашение и зеркалятся
+   в @media-блоках этого файла и style.css:
+
+     xs   ≤ 480px            телефон portrait (iPhone SE 375, iPhone 13 390)
+     sm   ≤ 767px            телефон landscape / маленький планшет (Pixel 7 412)
+     md   768–1023px         планшет (iPad 768/810/834)
+     lg   ≥ 1024px           десктоп — отдельных @media-блоков нет
+
+   Новые мобильные правила добавлять только внутрь этих диапазонов;
+   ad-hoc ширины (вроде прежних 800px) не вводить.
+   ─────────────────────────────────────────────────────── */
+
+/* Отступы шапки как переменные: media-запросы меняют только значения,
+   не переопределяя padding целиком (иначе теряется safe-area-надбавка). */
+:root {
+    --header-pad-x: 20px;
+    --header-pad-top: 10px;
+    --header-pad-bottom: 12px;
+}
+
 /* ── Editor root: full-viewport app layout ─────────────── */
+/* 100dvh следует «динамическому» viewport мобильного браузера (URL-бар
+   показан/скрыт), поэтому холст не обрезается под ним. Первая строка —
+   фолбэк для браузеров без поддержки dvh: где понятны обе, выигрывает
+   вторая. */
 .editor-root {
     height: 100vh;
+    height: 100dvh;
     display: flex;
     flex-direction: column;
     overflow: hidden;
 }
 
 /* ── Header ────────────────────────────────────────────── */
+/* Safe-area: при viewport-fit=cover шапка должна обходить вырез/статус-бар
+   на устройств с notch. env() даёт 0 там, где inset'ов нет (десктоп). */
 .editor-header {
     background: var(--bg-card);
     border-bottom: 1px solid var(--border);
-    padding: 10px 20px 12px;
+    padding:
+        calc(var(--header-pad-top) + env(safe-area-inset-top))
+        calc(var(--header-pad-x) + env(safe-area-inset-right))
+        calc(var(--header-pad-bottom) + env(safe-area-inset-bottom))
+        calc(var(--header-pad-x) + env(safe-area-inset-left));
     flex-shrink: 0;
 }
 
@@ -674,7 +708,10 @@ body.file-drop-active::after {
     flex-direction: column;
     width: 440px;
     max-width: calc(100vw - 32px);
+    /* dvh с фолбэком на vh (см. .editor-root): диалог не должен уезжать
+       под URL-бар мобильного браузера */
     max-height: calc(100vh - 64px);
+    max-height: calc(100dvh - 64px);
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: 6px;
@@ -933,8 +970,14 @@ body.file-drop-active::after {
     outline: none;
 }
 
-/* ── Responsive ────────────────────────────────────────── */
-@media (max-width: 800px) {
+/* ── Responsive ───────────────────────────────────────────
+   Брейкпоинты — см. соглашение в начале файла (xs ≤480, sm ≤767,
+   md 768–1023). Прежний единый порог 800px заменён на sm (≤767):
+   stack-компоновка сайдбара остаётся у телефонов, планшет (768+)
+   получает десктопную раскладку. ────────────────────────────────── */
+
+/* sm: телефон (portrait и landscape) — сайдбар stack-ом над холстом */
+@media (max-width: 767px) {
     .editor-body {
         grid-template-columns: 1fr;
         grid-template-rows: auto 1fr;
@@ -944,5 +987,46 @@ body.file-drop-active::after {
         border-right: none;
         border-bottom: 1px solid var(--border);
         max-height: 45vh;
+    }
+    /* Кнопки шапки на узком экране переносятся — иначе ряд кнопок
+       распирает документ по горизонтали (baseline: нет горизонтального
+       переполнения). */
+    .editor-header__top {
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+    .editor-header__actions {
+        flex-wrap: wrap;
+    }
+    .editor-header__breadcrumb {
+        flex-wrap: wrap;
+    }
+}
+
+/* xs: маленький телефон (iPhone SE) — компактнее отступы шапки */
+@media (max-width: 480px) {
+    :root {
+        --header-pad-x: 12px;
+        --header-pad-top: 8px;
+        --header-pad-bottom: 10px;
+    }
+    .editor-components,
+    .editor-elements {
+        padding: 12px;
+    }
+}
+
+/* md: планшет — десктопная раскладка, чуть компактнее отступы шапки */
+@media (min-width: 768px) and (max-width: 1023px) {
+    :root {
+        --header-pad-x: 16px;
+    }
+}
+
+/* Landscape на телефоне: нижняя safe-area (home indicator) уходит в
+   канвас, а не съедает строку палитры. */
+@media (max-width: 767px) and (orientation: landscape) {
+    .editor-sidebar {
+        max-height: 40vh;
     }
 }

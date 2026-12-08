@@ -26,6 +26,10 @@ dev = [
     "pytest-asyncio>=0.24",
     "pytest-cov>=5.0",
     "playwright>=1.44",
+    # e2e fixtures (page/browser) — without it tests/e2e/ cannot run
+    "pytest-playwright>=0.4.4",
+    # e2e tests talk to the running server over HTTP
+    "requests>=2.32",
 ]
 
 [project.scripts]
