@@ -47,15 +47,18 @@ boxframe/
 │   │   ├── test_projects.py    # CRUD проектов
 │   │   └── test_layouts.py     # CRUD layout/blocks + render + export
 │   ├── e2e/                    # End-to-end тесты (Playwright)
-│   │   ├── conftest.py         # fixture reset_page_state
+│   │   ├── conftest.py         # fixture reset_page_state + мобильные профили
 │   │   ├── test_editor.py      # Загрузка страниц editor/project/index + static
-│   │   └── test_projects.py    # New Project / New Layout кнопки + форма
+│   │   ├── test_projects.py    # New Project / New Layout кнопки + форма
+│   │   ├── test_drag_drop.py   # Drag-and-drop палитра→холст, перемещение блоков
+│   │   └── test_mobile.py      # Мобильный smoke (iPhone 13/Pixel 7, portrait+landscape)
 │   ├── js/test_renderer.js     # Тесты JS-рендерера (node:test)
 │   ├── js/test_store.js        # Тесты JS-хранилищ (node:test)
 │   ├── js/test_history.js      # Тесты undo/redo-истории (node:test)
 │   ├── js/test_import.js       # Тесты импорта JSON (node:test)
 │   ├── conftest.py             # API-файстуры (async engine + TestClient)
 │   ├── test_js_renderer_parity.py # Parity Python↔JS рендереры
+│   ├── test_css_baseline.py    # Фиксация мобильного CSS-baseline (dvh/safe-area/брейкпоинты)
 │   └── test_renderer.py        # Тесты рендерера (ASCII + HTML-оверлей)
 ├── scripts/
 │   └── bump.sh                 # Релиз: bump минора, тег vX.Y.Z, push
@@ -457,13 +460,28 @@ uvicorn boxframe.main:app --reload
 
 Тесты:
 ```bash
-pytest tests/ -v                      # unit + API
+pytest tests/ --ignore=tests/e2e -v   # unit + API (включая test_css_baseline.py)
 node --test "tests/js/*.js"           # JS-рендерер (нужен Node.js)
 pytest tests/e2e/ -v                  # e2e: нужен запущенный сервер на :8000
+                                      # (в т.ч. мобильные профили test_mobile.py)
 ```
 
 Внимание: e2e и API-тесты запускать **раздельными командами** (playwright
-sync API конфликтует с pytest-asyncio в одном процессе).
+sync API конфликтует с pytest-asyncio в одном процессе). Мобильные e2e
+профили (iPhone 13/Pixel 7, portrait+landscape) фиксированы в
+`tests/e2e/conftest.py`; прогон в CI — job `.github/workflows/e2e.yml`
+(ставит Chromium, поднимает сервер, `pytest tests/e2e/`).
+
+### Мобильный CSS-baseline (Этап 0, issue #3)
+
+Брейкпоинты — соглашение (см. комментарий в начале `static/css/editor.css`):
+`xs ≤480`, `sm ≤767`, `md 768–1023`, `lg ≥1024`. Мобильные правила добавлять
+только в эти диапазоны (ad-hoc ширины не вводить). Viewport-units — пары
+`…vh; …dvh;` (dvh с фолбэком); хедеры падируются `env(safe-area-inset-*)`
+(базовые отступы — в CSS custom properties, чтобы media-запросы их не затирали);
+во всех entry-точках `viewport-fit=cover` без `user-scalable=no`. Инварианты
+фиксирует `tests/test_css_baseline.py` (проходит без браузера). Touch-ввод/
+компоновка/зум — вне baseline (этапы #4–#7).
 
 ## Чего НЕ делать
 
