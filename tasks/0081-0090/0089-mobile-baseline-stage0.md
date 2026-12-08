@@ -56,7 +56,10 @@ e2e-теста на мобильном viewport, в CSS использовалс
       `@media (max-width: 800px)` → `sm (≤767)`; планшет 768+ — десктоп-раскладка
 - [x] Python-тесты `tests/test_css_baseline.py` — фиксируют baseline текстом
       CSS/HTML (проходят без браузера, в основном CI)
-- [x] CI: `.github/workflows/e2e.yml` — job e2e (desktop + mobile) на PR/push в develop
+- [~] CI: job e2e (desktop + mobile) на PR/push в develop — **подготовлен**, но
+      **не закоммичен**: push `.github/workflows/*` отклоняётся GitHub-политикой
+      (Personal Access Token без scope `workflow`). Файл приложен к MR для ручного
+      добавления мейнтейнером (см. «Выполнение задачи» / «Замечания»).
 - [x] dev-зависимости: `pytest-playwright`, `requests` в `pyproject.toml`
 - [x] Прогнать существующие тесты (unit/API + JS) и новые
 
@@ -127,13 +130,22 @@ e2e-теста на мобильном viewport, в CSS использовалс
   браузера нет).
 
 **CI**
-- `.github/workflows/e2e.yml`: push/PR в develop + workflow_dispatch; ставит
-  `.[dev]`, `playwright install --with-deps chromium`, поднимает uvicorn с
+- Подготовлен `.github/workflows/e2e.yml`: push/PR в develop + workflow_dispatch;
+  ставит `.[dev]`, `playwright install --with-deps chromium`, поднимает uvicorn с
   health-check, `pytest tests/e2e/ -v` (desktop + mobile), лог сервера при падении.
+  **Закоммитить его не удалось**: `git push` отклоняется GitHub-политикой —
+  Personal Access Token без scope `workflow` не имеет права создавать/менять файлы
+  в `.github/workflows/` (`remote rejected: refusing to allow a Personal Access
+  Token to create or update workflow ... without 'workflow' scope`). Это жёсткий
+  серверный гейт, обходить который нельзя. Файл приложен к MR отдельным блоком —
+  мейнтейнер с правами добавляет его вручную (или выдаёт агенту токен со scope
+  `workflow`). Без него критерий «e2e на мобильных viewport проходят в CI»
+  формально не закрыт; сами тесты и фикстуры в MR — да.
 
-Не получилось исполнить локально: прогон e2e в браузере (нет Chromium в песочнице).
-Проверено косвенно: сбор тестов, CSS-baseline тесты, статическая валидность
-селекторов по шаблонам.
+Не получилось исполнить локально: прогон e2e в браузере (Chrome в песочнице падает
+из-за firejail → SIGTRAP, а curl к `127.0.0.1` закрыт allowlist). Проверено
+косвенно: сбор тестов (137 e2e, из них 20 мобильных), CSS-baseline тесты,
+статическая валидность селекторов по шаблонам.
 
 # Замечания
 
@@ -155,5 +167,9 @@ e2e-теста на мобильном viewport, в CSS использовалс
 - **Chrome в песочнице агента** не запускается (firejail SIGTRAP) и localhost
   закрыт allowlist — мобильные e2e нельзя проверить до MR; полагаться на job
   `e2e.yml`. При отладке локально — запускать на машине с рабочим Chromium.
+- **GitHub workflow scope**: агентский PAT не может коммитить в `.github/workflows/`
+  (push отклоняется на сервере). Любой будущий CI-workflow требует либо ручного
+  добавления мейнтейнером, либо токена со scope `workflow`. На это стоит
+  закладывать время при планировании задач с CI-изменениями.
 - **z-порядок/компоновка холста не трогались** — только viewport-units,
   safe-area и media-запросы. Регрессий рендерера нет (parity/JS тесты зелёные).

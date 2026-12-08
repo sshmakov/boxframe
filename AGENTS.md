@@ -469,8 +469,9 @@ pytest tests/e2e/ -v                  # e2e: нужен запущенный с�
 Внимание: e2e и API-тесты запускать **раздельными командами** (playwright
 sync API конфликтует с pytest-asyncio в одном процессе). Мобильные e2e
 профили (iPhone 13/Pixel 7, portrait+landscape) фиксированы в
-`tests/e2e/conftest.py`; прогон в CI — job `.github/workflows/e2e.yml`
-(ставит Chromium, поднимает сервер, `pytest tests/e2e/`).
+`tests/e2e/conftest.py` (нужен Chromium: `playwright install chromium`).
+В `publish.yml` e2e не запускаются — для них нужен отдельный job с браузером
+и запущенным сервером (см. `tasks/0081-0090/0089-mobile-baseline-stage0.md`).
 
 ### Мобильный CSS-baseline (Этап 0, issue #3)
 
