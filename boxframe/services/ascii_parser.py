@@ -482,18 +482,52 @@ def _detect_attached_junctions(
                 continue
             if not _all_in(grid[y][left_x + 1:right_x], H_CHARS):
                 continue
-            # Determine header vs footer by position
-            if y - top_y <= bottom_y - y:
-                side = "top"
-                block_type = "header"
+            # Classify header vs footer by where the content lives
+            # relative to the junction line (robust for short boxes).
+            inner_x0 = left_x + 1
+            inner_x1 = right_x
+            any_above = False
+            for ay in range(top_y + 1, y):
+                if any(c not in (" ", "\n") for c in grid[ay][inner_x0:inner_x1]):
+                    any_above = True
+                    break
+            any_below = False
+            for by in range(y + 1, bottom_y):
+                if any(c not in (" ", "\n") for c in grid[by][inner_x0:inner_x1]):
+                    any_below = True
+                    break
+            # Classify header vs footer by where content lives relative
+            # to the junction line; position is only the fallback.
+            inner_x0 = left_x + 1
+            inner_x1 = right_x
+            any_above = False
+            for ay in range(top_y + 1, y):
+                if any(c not in (" ", "\n") for c in grid[ay][inner_x0:inner_x1]):
+                    any_above = True
+                    break
+            any_below = False
+            for by in range(y + 1, bottom_y):
+                if any(c not in (" ", "\n") for c in grid[by][inner_x0:inner_x1]):
+                    any_below = True
+                    break
+            if any_above and not any_below:
+                side, block_type = "top", "header"
+            elif any_below and not any_above:
+                side, block_type = "bottom", "footer"
             else:
-                side = "bottom"
-                block_type = "footer"
+                # Both sides carry content (body + chrome) or neither:
+                # header chrome keeps the junction in the top slice.
+                interior = max(1, bottom_y - top_y)
+                if (y - top_y) / interior <= 0.45:
+                    side, block_type = "top", "header"
+                else:
+                    side, block_type = "bottom", "footer"
 
             child = Rect(
-                x=r.x + 1, y=top_y + 1 if side == "top" else y + 1,
+                x=r.x + 1,
+                y=(top_y + 1 if side == "top" else y + 1),
                 width=inner_w,
-                height=(y - top_y - 1 if side == "top" else bottom_y - y - 1) + 1,
+                height=(y - top_y) if side == "top" else (bottom_y - y),
                 border_style=r.border_style,
                 parent_idx=idx,
                 block_type=block_type,

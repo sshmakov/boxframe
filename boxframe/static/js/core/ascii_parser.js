@@ -428,13 +428,22 @@
                 var seg = grid[y].slice(leftX + 1, rightX);
                 if (!allIn(seg, H_CHARS)) continue;
 
+                // Classify header vs footer by where content lives relative
+                // to the junction line; position is only the fallback.
                 var side, blockType;
-                if (y - topY <= bottomY - y) {
-                    side = "top";
-                    blockType = "header";
-                } else {
-                    side = "bottom";
-                    blockType = "footer";
+                var innerX0 = leftX + 1, innerX1 = rightX;
+                var anyAbove = false, anyBelow = false;
+                for (var ay = topY + 1; ay < y; ay++) {
+                    if (grid[ay].slice(innerX0, innerX1).some(function (c) { return c !== " "; })) { anyAbove = true; break; }
+                }
+                for (var by = y + 1; by < bottomY; by++) {
+                    if (grid[by].slice(innerX0, innerX1).some(function (c) { return c !== " "; })) { anyBelow = true; break; }
+                }
+                if (anyAbove && !anyBelow) { side = "top"; blockType = "header"; }
+                else if (anyBelow && !anyAbove) { side = "bottom"; blockType = "footer"; }
+                else {
+                    side = (y - topY) <= (bottomY - y) ? "top" : "bottom";
+                    blockType = side === "top" ? "header" : "footer";
                 }
 
                 var childY = side === "top" ? topY + 1 : y + 1;

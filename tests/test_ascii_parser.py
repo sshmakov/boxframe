@@ -545,3 +545,70 @@ class TestArrowDetection:
         assert "arrow_start" not in hl["meta"]
         assert "arrow_end" not in hl["meta"]
 
+
+# ── Offset rendering (box not from first column) ──────────────────────
+
+class TestOffsetRendering:
+    def _art(self, blocks, w, h):
+        from boxframe.services.renderer import PseudoGraphicRenderer as R, RenderBlock as RB
+
+        def leaf(b, p=None):
+            r = RB(x=b["x"], y=b["y"], width=b["width"], height=b["height"],
+                   block_type=b["block_type"], content=b.get("content", ""),
+                   border_style=b.get("border_style", "solid"), is_root=(p is None))
+            r.meta = b.get("meta", {})
+            r.id = b.get("id", "x")
+            if p:
+                p.children.append(r)
+            return r
+
+        roots = []
+        by = {}
+        flat = [leaf(b) for b in blocks]
+        for r in flat:
+            by[r.id] = r
+        for r in flat:
+            src = next(b for b in blocks if b.get("id") == r.id)
+            pid = src.get("parent_id")
+            if pid and pid in by:
+                by[pid].children.append(r)
+            else:
+                roots.append(r)
+        return R(w, h).render(roots)
+
+    def test_offset_box_roundtrip(self):
+        blocks = [{"id": "a", "block_type": "box", "x": 4, "y": 1, "width": 10, "height": 3, "content": "hi"}]
+        art = self._art(blocks, 16, 5)
+        _, _, parsed = parse_ascii(art)
+        re_art = self._art(parsed, 16, 5)
+        assert re_art == art
+
+    def test_nested_offset_roundtrip(self):
+        blocks = [
+            {"id": "p", "block_type": "box", "x": 3, "y": 1, "width": 18, "height": 6, "content": "",
+             "children": [{"id": "c", "block_type": "box", "x": 5, "y": 2, "width": 10, "height": 3, "content": "inner"}]},
+        ]
+        art = self._art(blocks, 24, 8)
+        _, _, parsed = parse_ascii(art)
+        re_art = self._art(parsed, 24, 8)
+        assert re_art == art
+
+    def test_offset_box_with_content_roundtrip(self):
+        blocks = [{"id": "a", "block_type": "box", "x": 6, "y": 1, "width": 12, "height": 3,
+                   "content": "hello", "meta": {"text_align": "center"}}]
+        art = self._art(blocks, 20, 5)
+        _, _, parsed = parse_ascii(art)
+        re_art = self._art(parsed, 20, 5)
+        assert re_art == art
+        assert parsed[0]["meta"].get("text_align") == "center"
+
+    def test_offset_attached_header_roundtrip(self):
+        blocks = [
+            {"id": "p", "block_type": "box", "x": 4, "y": 2, "width": 16, "height": 6, "content": "body"},
+            {"id": "h", "block_type": "header", "x": 0, "y": -1, "width": 14, "height": 3, "content": "Title", "parent_id": "p"},
+        ]
+        art = self._art(blocks, 24, 10)
+        _, _, parsed = parse_ascii(art)
+        re_art = self._art(parsed, 24, 10)
+        assert re_art == art
+
