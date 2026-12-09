@@ -952,7 +952,16 @@ function editorApp() {
                 return;
             }
             if (!this.dragMode) return;
-            this._autoScrollCanvas(e);
+            // Edge auto-scroll is a mouse affordance: a mouse cursor can
+            // hover near the viewport edge indefinitely. A touch finger
+            // does not — and scrolling the container mid-drag shifts the
+            // scroll offset that _pixelToGrid folds into the grid delta,
+            // so the block drifts along the scroll axis (the iPhone-13
+            // landscape touch-drag regression, issue #4). Touch pans are
+            // the canvas scroller's own job (pan-x pan-y at rest).
+            if (this.pointerType !== 'touch') {
+                this._autoScrollCanvas(e);
+            }
             this.onCanvasPointerMove(e);
         },
 

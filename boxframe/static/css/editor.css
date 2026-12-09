@@ -1171,6 +1171,12 @@ body.file-drop-active::after {
     position: relative;
 }
 
+/* The hit-zone is a hit-zone, not a control: `z-index: -1` keeps it
+   UNDER the (positioned) controls of the same row, so an enlarged zone
+   can never intercept a neighbour's click. Without it the 44px zone of
+   the row's × covered the ↑ button's centre — a click on ↑ deleted the
+   block, and Playwright reported "× intercepts pointer events" (the
+   desktop move-order e2e regression of this branch). */
 .order-btn::before,
 .delete-block::before,
 .block-props__close::before,
@@ -1182,7 +1188,17 @@ body.file-drop-active::after {
     width: 44px;
     height: 44px;
     transform: translate(-50%, -50%);
+    z-index: -1;
 }
+
+/* The element-list row (↓ ↑ ×) keeps its 44px zones but they must never
+   steal a neighbour's click: three ~16px controls sit ~18px apart, so a
+   44px square per control covers its neighbours' centres — a click meant
+   for ↑ landed on × (delete), and Playwright reported "× intercepts
+   pointer events" (the desktop move-order e2e regression of this
+   branch). `z-index: -1` above puts every zone UNDER the positioned
+   buttons, so the button's own box always wins at its centre while the
+   zone still enlarges the surrounding empty area of the row. */
 
 /* Placement mode (touch palette flow): the armed type is highlighted and
    a hint strip explains the next tap. */
@@ -1253,6 +1269,31 @@ body.file-drop-active::after {
     /* iOS auto-zoom guard: a focused field with font-size < 16px zooms
        the page. Every text/number/select control in the editor reaches
        16px on small screens. */
+    .prop input,
+    .prop select,
+    .prop textarea,
+    .prop--inline input,
+    .block-edit-overlay textarea {
+        font-size: 16px;
+    }
+}
+
+/* The same guarantees keyed on the INPUT MODALITY, not the viewport
+   width. A landscape phone (iPhone 13 / Pixel 7 → 844–915 CSS px) is
+   wider than the sm breakpoint, so the width-keyed block above never
+   applies there — yet the device is still touch: its targets must reach
+   44px and its fields 16px (issue #4: the landscape e2e profiles caught
+   exactly this — palette buttons stayed 28px and fields 12px). Coarse
+   pointers are the real signal for "finger input". */
+@media (hover: none), (pointer: coarse) {
+    .palette-btn,
+    .btn-sm,
+    .action-btn,
+    .style-btn,
+    .block-item,
+    .dropdown__item {
+        min-height: 44px;
+    }
     .prop input,
     .prop select,
     .prop textarea,

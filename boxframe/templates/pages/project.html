@@ -93,18 +93,19 @@
                         <div class="form-row">
                             <input type="text" x-model="renameValue" @keydown.enter="commitRename('{{ layout.id }}')" @keydown.escape="renaming = null" class="input" x-init="$el.focus()">
                             <button @click="commitRename('{{ layout.id }}')" class="btn btn-primary btn-sm">OK</button>
-                            <button @click="renaming = null" class="btn btn-ghost btn-sm">✕</button>
+                            <button @click="renaming = null" class="btn btn-ghost btn-sm"
+                                    aria-label="Cancel rename" title="Cancel rename">✕</button>
                         </div>
                     </template>
                 </div>
                 <div class="layout-actions">
-                    <button @click="startRename('{{ layout.id }}', $el.closest('.layout-card').dataset.layoutName)" class="btn btn-sm" title="Rename">✎</button>
-                    <button @click="duplicate('{{ layout.id }}', $el.closest('.layout-card').dataset.layoutName)" class="btn btn-sm" title="Duplicate">⧉</button>
+                    <button @click="startRename('{{ layout.id }}', $el.closest('.layout-card').dataset.layoutName)" class="btn btn-sm" aria-label="Rename" title="Rename">✎</button>
+                    <button @click="duplicate('{{ layout.id }}', $el.closest('.layout-card').dataset.layoutName)" class="btn btn-sm" aria-label="Duplicate" title="Duplicate">⧉</button>
                     <button hx-delete="/api/layouts/{{ layout.id }}"
                             hx-confirm="Delete layout '{{ layout.name }}'?"
                             hx-target="closest .card"
                             hx-swap="delete"
-                            class="btn btn-danger btn-sm" title="Delete">✕</button>
+                            class="btn btn-danger btn-sm" aria-label="Delete" title="Delete">✕</button>
                 </div>
             </div>
             {% else %}

@@ -131,6 +131,39 @@ def _touch_drag(page: Page, x0: float, y0: float, x1: float, y1: float, steps: i
     _dispatch_pointer(page, "pointerup", x1, y1)
 
 
+def _block_center(page: Page, block_id: str) -> tuple[float, float]:
+    """The viewport centre of a block's overlay (Playwright-accurate).
+
+    The grid math (container origin + padding + N·char) is fragile under
+    the mobile layout (the stacked sidebar shifts the canvas, and any
+    scroll offset the editor applies is invisible to it), so a tap aimed
+    by grid math can land on empty canvas and clear the selection. The
+    overlay's own bounding box is the ground truth for where the block is
+    on screen — the editor hit-tests the same rect.
+    """
+    box = page.locator(f'.block-preview[data-block-id="{block_id}"]').bounding_box()
+    assert box is not None, f"block {block_id} has no bounding box"
+    return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+
+def _tap_block(page: Page, block_id: str) -> None:
+    """A touch tap on the centre of a block (down + up, no move)."""
+    x, y = _block_center(page, block_id)
+    _dispatch_pointer(page, "pointerdown", x, y)
+    page.wait_for_timeout(50)
+    _dispatch_pointer(page, "pointerup", x, y)
+    page.wait_for_timeout(150)
+
+
+def _long_press_block(page: Page, block_id: str, hold_ms: int = 650) -> None:
+    """A touch long-press on the centre of a block (hold, no move)."""
+    x, y = _block_center(page, block_id)
+    _dispatch_pointer(page, "pointerdown", x, y)
+    page.wait_for_timeout(hold_ms)
+    _dispatch_pointer(page, "pointerup", x, y)
+    page.wait_for_timeout(150)
+
+
 def _block_coords(page: Page, block_id: str) -> tuple[int, int]:
     """The stored (x, y) of a block from the app state."""
     return page.evaluate(
@@ -212,7 +245,9 @@ def test_touch_drag_moves_block(mobile_page: Page):
         {"block_type": "box", "x": 4, "y": 4, "width": 12, "height": 6},
     ])
     m = _metrics(mobile_page, box_id, 12, 6)
-    start = (m["container"]["x"] + 16 + 6 * m["cw"], m["container"]["y"] + 16 + 6 * m["ch"])
+    # Anchor the drag on the block's on-screen centre (robust to the
+    # mobile layout / any canvas scroll — see _block_center).
+    start = _block_center(mobile_page, box_id)
     before = _block_coords(mobile_page, box_id)
 
     # drag +3 cells right, +2 down (well past the 10px touch threshold)
@@ -231,23 +266,12 @@ def test_touch_long_press_toggles_multiselect(mobile_page: Page):
         {"block_type": "box", "x": 2, "y": 2, "width": 8, "height": 4},
         {"block_type": "box", "x": 20, "y": 2, "width": 8, "height": 4},
     ])
-    m = _metrics(mobile_page, a_id, 8, 4)
-    # select the first box with a tap
-    ax = m["container"]["x"] + 16 + 4 * m["cw"]
-    ay = m["container"]["y"] + 16 + 2 * m["ch"]
-    _dispatch_pointer(mobile_page, "pointerdown", ax, ay)
-    mobile_page.wait_for_timeout(50)
-    _dispatch_pointer(mobile_page, "pointerup", ax, ay)
-    mobile_page.wait_for_timeout(150)
+    # select the first box with a tap (on its on-screen centre)
+    _tap_block(mobile_page, a_id)
     assert _app_state(mobile_page)["selected"] == [a_id]
 
     # long-press the second box (hold > 500ms, no move)
-    bx = m["container"]["x"] + 16 + 22 * m["cw"]
-    by = m["container"]["y"] + 16 + 2 * m["ch"]
-    _dispatch_pointer(mobile_page, "pointerdown", bx, by)
-    mobile_page.wait_for_timeout(650)
-    _dispatch_pointer(mobile_page, "pointerup", bx, by)
-    mobile_page.wait_for_timeout(150)
+    _long_press_block(mobile_page, b_id)
 
     sel = set(_app_state(mobile_page)["selected"])
     assert sel == {a_id, b_id}, sel
@@ -259,12 +283,8 @@ def test_touch_resize_via_selection_handle(mobile_page: Page):
         {"block_type": "box", "x": 4, "y": 4, "width": 12, "height": 6},
     ])
     m = _metrics(mobile_page, box_id, 12, 6)
-    # select via a tap
-    cx = m["container"]["x"] + 16 + 6 * m["cw"]
-    cy = m["container"]["y"] + 16 + 3 * m["ch"]
-    _dispatch_pointer(mobile_page, "pointerdown", cx, cy)
-    mobile_page.wait_for_timeout(50)
-    _dispatch_pointer(mobile_page, "pointerup", cx, cy)
+    # select via a tap on the block's on-screen centre
+    _tap_block(mobile_page, box_id)
     mobile_page.wait_for_timeout(200)
 
     handle = mobile_page.locator(".block-selection .sel-resize--se")
@@ -310,12 +330,8 @@ def test_edit_text_button_opens_inline_editor(mobile_page: Page):
         {"block_type": "box", "x": 4, "y": 4, "width": 12, "height": 6,
          "content": "hello"},
     ])
-    m = _metrics(mobile_page, box_id, 12, 6)
-    cx = m["container"]["x"] + 16 + 6 * m["cw"]
-    cy = m["container"]["y"] + 16 + 3 * m["ch"]
-    _dispatch_pointer(mobile_page, "pointerdown", cx, cy)
-    mobile_page.wait_for_timeout(50)
-    _dispatch_pointer(mobile_page, "pointerup", cx, cy)
+    # select via a tap on the block's on-screen centre
+    _tap_block(mobile_page, box_id)
     mobile_page.wait_for_timeout(200)
 
     btn = mobile_page.locator(".block-props .edit-text-btn")
@@ -372,7 +388,7 @@ def _dispatch_pointer_on(page: Page, selector: str, etype: str, x: float, y: flo
             });
             el.dispatchEvent(ev);
         }""",
-        [handle, etype, x, y, pid],
+        [sel, etype, x, y, pid],
     )
 
 
@@ -383,12 +399,7 @@ def test_touch_targets_at_least_44px(mobile_page: Page):
     ])
     # Select the block so the properties panel (and its action buttons)
     # is visible — hidden elements have no bounding box.
-    m = _metrics(mobile_page, box_id, 8, 4)
-    cx = m["container"]["x"] + 16 + 4 * m["cw"]
-    cy = m["container"]["y"] + 16 + 2 * m["ch"]
-    _dispatch_pointer(mobile_page, "pointerdown", cx, cy)
-    mobile_page.wait_for_timeout(50)
-    _dispatch_pointer(mobile_page, "pointerup", cx, cy)
+    _tap_block(mobile_page, box_id)
     mobile_page.wait_for_timeout(200)
 
     checked = 0
@@ -409,15 +420,19 @@ def test_input_font_size_16px_no_zoom(mobile_page: Page):
     _, (box_id,) = _create_layout_with_block(mobile_page, [
         {"block_type": "box", "x": 4, "y": 4, "width": 12, "height": 6},
     ])
-    m = _metrics(mobile_page, box_id, 12, 6)
-    cx = m["container"]["x"] + 16 + 6 * m["cw"]
-    cy = m["container"]["y"] + 16 + 3 * m["ch"]
-    _dispatch_pointer(mobile_page, "pointerdown", cx, cy)
-    mobile_page.wait_for_timeout(50)
-    _dispatch_pointer(mobile_page, "pointerup", cx, cy)
+    # select via a tap on the block's on-screen centre
+    _tap_block(mobile_page, box_id)
     mobile_page.wait_for_timeout(200)
 
-    num = mobile_page.locator(".block-props .prop input[type='number']").first
+    # The number fields (Geometry) live in the all-properties modal — the
+    # floating panel only carries the primary sections (Style/Fill/Text).
+    # A typed number is exactly the field iOS would auto-zoom on, so the
+    # 16px guarantee is checked where those inputs actually render.
+    mobile_page.locator(".block-props .action-btn.props-modal-btn").click()
+    modal = mobile_page.locator(".props-modal")
+    expect(modal).to_be_visible()
+
+    num = modal.locator(".prop input[type='number']").first
     expect(num).to_be_visible()
     fs = num.evaluate("el => parseFloat(getComputedStyle(el).fontSize)")
     assert fs >= 16, f"property input font-size {fs} < 16 (iOS would zoom)"
