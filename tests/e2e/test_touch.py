@@ -388,7 +388,7 @@ def _dispatch_pointer_on(page: Page, selector: str, etype: str, x: float, y: flo
             });
             el.dispatchEvent(ev);
         }""",
-        [sel, etype, x, y, pid],
+        [selector, etype, x, y, pid],
     )
 
 

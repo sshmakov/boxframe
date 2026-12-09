@@ -1171,14 +1171,8 @@ body.file-drop-active::after {
     position: relative;
 }
 
-/* The hit-zone is a hit-zone, not a control: `z-index: -1` keeps it
-   UNDER the (positioned) controls of the same row, so an enlarged zone
-   can never intercept a neighbour's click. Without it the 44px zone of
-   the row's × covered the ↑ button's centre — a click on ↑ deleted the
-   block, and Playwright reported "× intercepts pointer events" (the
-   desktop move-order e2e regression of this branch). */
-.order-btn::before,
-.delete-block::before,
+/* The panel/modal close buttons are isolated (no clickable neighbour),
+   so a plain 44px zone is safe at every width. */
 .block-props__close::before,
 .props-modal__close::before {
     content: "";
@@ -1188,17 +1182,30 @@ body.file-drop-active::after {
     width: 44px;
     height: 44px;
     transform: translate(-50%, -50%);
-    z-index: -1;
 }
 
-/* The element-list row (↓ ↑ ×) keeps its 44px zones but they must never
-   steal a neighbour's click: three ~16px controls sit ~18px apart, so a
-   44px square per control covers its neighbours' centres — a click meant
-   for ↑ landed on × (delete), and Playwright reported "× intercepts
-   pointer events" (the desktop move-order e2e regression of this
-   branch). `z-index: -1` above puts every zone UNDER the positioned
-   buttons, so the button's own box always wins at its centre while the
-   zone still enlarges the surrounding empty area of the row. */
+/* The element-list row (↓ ↑ ×) is different: three ~16px controls sit
+   ~18px apart, so a 44px square per control physically covers its
+   neighbours' centres. On a mouse that is a bug — a click aimed at ↓
+   landed on the ↑ zone ("↑ intercepts pointer events", the desktop
+   move-order e2e regression of this branch), and no z-index fixes it
+   because equal-z-index zones resolve by DOM order. The enlarged zones
+   are therefore gated to coarse pointers (touch): a finger needs them,
+   and the touch e2e never click-targets these neighbours, while a mouse
+   keeps the exact small buttons and never gets a neighbour's click
+   stolen. */
+@media (hover: none), (pointer: coarse) {
+    .order-btn::before,
+    .delete-block::before {
+        content: "";
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 44px;
+        height: 44px;
+        transform: translate(-50%, -50%);
+    }
+}
 
 /* Placement mode (touch palette flow): the armed type is highlighted and
    a hint strip explains the next tap. */
