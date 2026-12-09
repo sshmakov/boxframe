@@ -52,11 +52,13 @@ boxframe/
 │   │   ├── test_projects.py    # New Project / New Layout кнопки + форма
 │   │   ├── test_drag_drop.py   # Drag-and-drop палитра→холст, перемещение блоков
 │   │   ├── test_mobile.py      # Мобильный smoke (iPhone 13/Pixel 7, portrait+landscape)
-│   │   └── test_touch.py       # Touch-ввод (Этап 1, issue #4): выбор/drag/resize/long-press/placement
+│   │   ├── test_touch.py       # Touch-ввод (Этап 1, issue #4): выбор/drag/resize/long-press/placement
+│   │   └── test_mobile_layout.py # Компоновка на малых экранах (Этап 2, issue #5): листы/хедер/модалка/клавиатура
 │   ├── js/test_renderer.js     # Тесты JS-рендерера (node:test)
 │   ├── js/test_store.js        # Тесты JS-хранилищ (node:test)
 │   ├── js/test_history.js      # Тесты undo/redo-истории (node:test)
 │   ├── js/test_import.js       # Тесты импорта JSON (node:test)
+│   ├── js/test_mobile_layout.js # Тесты мобильного каркаса (sheet-состояние, swipe) (node:test)
 │   ├── conftest.py             # API-файстуры (async engine + TestClient)
 │   ├── test_js_renderer_parity.py # Parity Python↔JS рендереры
 │   ├── test_css_baseline.py    # Фиксация мобильного CSS-baseline (dvh/safe-area/брейкпоинты)
@@ -484,6 +486,41 @@ sync API конфликтует с pytest-asyncio в одном процессе
 во всех entry-точках `viewport-fit=cover` без `user-scalable=no`. Инварианты
 фиксирует `tests/test_css_baseline.py` (проходит без браузера). Touch-ввод/
 компоновка/зум — вне baseline (этапы #4–#7).
+
+### Компоновка на малых экранах (Этап 2, issue #5)
+
+Мобильный каркас живёт в одном комбинированном медиа-блоке `editor.css`
+(`(max-width: 767px), (max-width: 1023px) and (orientation: landscape)`) —
+ландшафт телефона шире sm, поэтому условие комбинированное; отдельный
+landscape-блок уточняет листы до боковых drawer'ов. Состояние листов — в
+`editor.js`: `mobileSheet` (`'palette' | 'elements' | 'props' | null`) и
+геттер `sheetClasses` (корень `.editor-root` получает `sheet-*` класс;
+ровно один, `sheet-none` = свёрнуто). Правила:
+
+- Сайдбар — bottom-sheet (overlay, `position: fixed`, `max-height: 38dvh`),
+  полоса табов `.mobile-tabs` — sticky-хендл; палитра и список элементов —
+  один скроллируемый лист. Лист свойств (`sheet-props`) прячет секции
+  сайдбара и садится над полосой табов.
+- Панель свойств на узком экране — bottom-sheet на всю ширину
+  (`max-height: 26dvh`); `propsPanelStyle` возвращает `''` (позиционирует
+  CSS), чтобы не тягаться со стилями. `_isNarrow()` зеркалит медиа-условия.
+- Модалка всех свойств: во всю ширину, прижата к низу, одноколоночная
+  (Geometry остаётся 3-колоночной), закрывается тапом по затемнению
+  (overlay ловит клики только на узких) и свайпом вниз по шапке
+  (`startModalDrag` → `modalSwipe`).
+- Клавиатура: `visualViewport` → `--kb-inset` (custom property), на него
+  опираются `bottom`/`max-height` листов; фокус поля скроллит его в зону
+  видимости.
+- Компактный хедер: у текстовых кнопок двойники `.btn-icon`/`.btn-label`
+  (иконка на узких, подпись на широких), доступное имя — `aria-label`;
+  breadcrumb свёрнут (`.breadcrumb__path`). `copyRaw()` пишет в `.btn-label`,
+  а не в `textContent` кнопки (иначе сотрёт двойники).
+
+Критерий «холст ≥60% вьюпорта при открытом листе» обеспечивается клампами
+(38dvh сайдбар, 26dvh лист свойств) и drawer'ами `min(300px, 38vw)` в
+ландшафте. Инварианты CSS/разметки фиксирует `tests/test_css_baseline.py`
+(включая синхронность разметки двух entry-точек), поведение —
+`tests/e2e/test_mobile_layout.py`, DOM-логика — `tests/js/test_mobile_layout.js`.
 
 ## Чего НЕ делать
 

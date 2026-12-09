@@ -273,6 +273,24 @@ function editorApp() {
         charWidth: 0,
         charHeight: 0,
 
+        // ── Mobile layout state (Этап 2, issue #5) ────────────
+        // Which bottom sheet is open on a phone: 'palette' | 'elements' |
+        // 'props' | null (collapsed — tab strip only). The palette/elements
+        // sheets are the same sidebar sheet (both sections, scrolled to the
+        // requested one); 'props' replaces it with the properties sheet.
+        // On md/lg the sidebar always shows both sections and this state is
+        // inert (the CSS gates it by media query). Default: open, so the
+        // palette is reachable without an extra tap (issue #4 behaviour).
+        mobileSheet: 'palette',
+        // Keyboard height in CSS px (from visualViewport; 0 when closed).
+        // Mirrored into the --kb-inset custom property so the fixed sheets
+        // rise above the keyboard instead of hiding behind it.
+        kbInset: 0,
+        // Swipe-down-to-close on the modal header (narrow screens only):
+        // the active gesture and its current downward offset.
+        modalSwipe: null,
+        modalSwipeDy: 0,
+
         async init() {
             // The properties panel body is generated once from the
             // declarative schema (core/properties.js) — the single source
@@ -324,10 +342,100 @@ function editorApp() {
             this._bindGlobalPointerUp();
             this._bindGlobalPointerMove();
             this._bindFileDrop();
+            this._bindKeyboardInset();
             this._bindKeys();
             // Defer binding until Alpine.js has updated the DOM via x-html
             this.$nextTick(() => this._bindResizeHandles());
             this.loading = false;
+        },
+
+        // ── Mobile layout (Этап 2, issue #5) ───────────────────
+
+        // "Narrow" = the phone layout applies: a portrait phone (sm) or any
+        // landscape device up to a small tablet (a landscape phone is wider
+        // than sm — 844–915 CSS px — yet still needs overlay sheets). The
+        // condition mirrors the CSS media queries of the mobile block.
+        _isNarrow() {
+            if (typeof window === "undefined" || !window.matchMedia) return false;
+            return window.matchMedia("(max-width: 767px)").matches
+                || window.matchMedia("(max-width: 1023px) and (orientation: landscape)").matches;
+        },
+
+        // Classes driving the bottom-sheet CSS (see the mobile block in
+        // editor.css): exactly one of sheet-palette / sheet-elements /
+        // sheet-props / sheet-none. The Properties sheet needs a selection;
+        // without one it falls back to the sidebar sheet (clearing the
+        // selection closes the props sheet automatically, without touching
+        // the selection paths).
+        get sheetClasses() {
+            let sheet = this.mobileSheet;
+            if (sheet === 'props' && !this.selectedBlock) sheet = 'palette';
+            const cls = {};
+            cls['sheet-' + (sheet || 'none')] = true;
+            return cls;
+        },
+
+        // Tab press: open a sheet, or close it when its tab is pressed again.
+        setMobileSheet(sheet) {
+            this.mobileSheet = this.mobileSheet === sheet ? null : sheet;
+        },
+
+        // A tap on empty canvas dismisses the palette/elements sheet (the
+        // properties sheet is closed by clearing the selection) so a single
+        // tap gives the canvas the whole viewport back.
+        _closeCanvasSheets() {
+            if (this.mobileSheet === 'palette' || this.mobileSheet === 'elements') {
+                this.mobileSheet = null;
+            }
+        },
+
+        // On a phone the properties sheet opens with the selection (the
+        // floating panel has no place to float to) — the palette stays
+        // reachable through the tab strip.
+        _autoOpenPropsSheet() {
+            if (this._isNarrow()) this.mobileSheet = 'props';
+        },
+
+        // ── On-screen keyboard (Этап 2, issue #5) ──────────────
+        // The editor is a fixed-height app shell, so the keyboard shrinks
+        // visualViewport without scrolling the document: the fixed sheets
+        // would sit behind the keyboard. The visible gap is mirrored into
+        // --kb-inset (the sheets' bottom offset) and focused fields inside
+        // a sheet are scrolled into the remaining visible area.
+        _bindKeyboardInset() {
+            if (typeof window === "undefined" || typeof document === "undefined") return;
+
+            const apply = () => {
+                let inset = 0;
+                if (window.visualViewport) {
+                    const vv = window.visualViewport;
+                    const gap = window.innerHeight - (vv.height + vv.offsetTop);
+                    inset = Math.max(0, Math.round(gap));
+                }
+                this.kbInset = inset;
+                document.documentElement.style.setProperty('--kb-inset', inset + 'px');
+            };
+
+            if (window.visualViewport) {
+                window.visualViewport.addEventListener('resize', apply);
+                window.visualViewport.addEventListener('scroll', apply);
+            }
+            window.addEventListener('resize', apply);
+
+            // A focused field inside a sheet (or the inline canvas editor)
+            // is scrolled to the centre of its scroller, which keeps it in
+            // the zone left visible by the keyboard.
+            document.addEventListener('focusin', (e) => {
+                const t = e.target;
+                if (!t || !t.matches || !t.matches('input, textarea, select')) return;
+                apply();
+                if (!this.kbInset) return;
+                try {
+                    t.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                } catch (err) { /* older browsers: no options object */ }
+            });
+
+            apply();
         },
 
         // ── Keyboard shortcuts ─────────────────────────────────
@@ -951,6 +1059,10 @@ function editorApp() {
                 this._moveModalDrag(e);
                 return;
             }
+            if (this.modalSwipe) {
+                this._moveModalSwipe(e);
+                return;
+            }
             if (!this.dragMode) return;
             // Edge auto-scroll is a mouse affordance: a mouse cursor can
             // hover near the viewport edge indefinitely. A touch finger
@@ -1066,6 +1178,15 @@ function editorApp() {
                 this.modalDrag = null;
                 return;
             }
+            if (this.modalSwipe) {
+                const swiped = this.modalSwipeDy;
+                this.modalSwipe = null;
+                this.modalSwipeDy = 0;
+                if (e && e.type !== 'pointercancel' && swiped >= 64) {
+                    this.closePropsModal();
+                }
+                return;
+            }
             if (!this.dragMode) return;
 
             if (this.dragMode === 'pending') {
@@ -1111,6 +1232,9 @@ function editorApp() {
                 } else {
                     this.lastTapBlockId = null;
                     this.clearSelection();
+                    // A tap on empty canvas also dismisses the mobile
+                    // palette/elements sheet (Этап 2, issue #5).
+                    this._closeCanvasSheets();
                 }
                 this._clearDragState();
                 return;
@@ -1133,6 +1257,7 @@ function editorApp() {
                         this.selectedIds = hits;
                     }
                     this._markSelectedPreviews();
+                    if (hits.length) this._autoOpenPropsSheet();
                 } else if (this.placementType) {
                     // Placement mode (touch palette flow): a tap on the
                     // canvas drops the armed block type at the tap point.
@@ -2743,6 +2868,7 @@ function editorApp() {
         selectBlock(blockId) {
             this.selectedIds = [blockId];
             this._markSelectedPreviews();
+            this._autoOpenPropsSheet();
         },
 
         toggleSelect(blockId) {
@@ -2750,11 +2876,15 @@ function editorApp() {
             if (i === -1) this.selectedIds.push(blockId);
             else this.selectedIds.splice(i, 1);
             this._markSelectedPreviews();
+            this._autoOpenPropsSheet();
         },
 
         clearSelection() {
             this.selectedIds = [];
             this._markSelectedPreviews();
+            // The properties sheet needs a selection: with it gone, collapse
+            // the sheet so the canvas owns the viewport again (Этап 2).
+            if (this.mobileSheet === 'props') this.mobileSheet = null;
         },
 
         // Sidebar list item click: plain = select alone,
@@ -2871,6 +3001,10 @@ function editorApp() {
         get propsPanelStyle() {
             const sel = this.selectedBlocks;
             if (!sel.length) return 'display:none';
+            // On a phone the panel is a full-width bottom sheet positioned
+            // entirely by CSS (Этап 2, issue #5) — emitting left/top/width
+            // here would fight the stylesheet.
+            if (this._isNarrow()) return '';
             const pad = 16; // matches .render-wrapper padding
             const container = document.querySelector('.canvas-container');
             const panelW = 264;
@@ -3307,6 +3441,15 @@ function editorApp() {
             const rect = dialog.getBoundingClientRect();
             this.pointerType = e.pointerType || 'mouse';
             this._capturePointer(e);
+            // On a phone the dialog is full-screen — dragging it is
+            // pointless, so a press on the header starts a swipe-down-to-
+            // close gesture instead (Этап 2, issue #5).
+            if (this._isNarrow()) {
+                this.modalSwipe = { startY: e.clientY };
+                this.modalSwipeDy = 0;
+                e.preventDefault();
+                return;
+            }
             this.modalDrag = { dx: e.clientX - rect.left, dy: e.clientY - rect.top };
             e.preventDefault();
         },
@@ -3325,9 +3468,24 @@ function editorApp() {
             };
         },
 
+        // Swipe-down on the header (narrow screens): track the downward
+        // offset; the dialog follows the finger (translateY) so the gesture
+        // is visible. Only the downward component counts — an upward drag
+        // does nothing.
+        _moveModalSwipe(e) {
+            this.modalSwipeDy = Math.max(0, e.clientY - this.modalSwipe.startY);
+        },
+
         // The dialog style: absolute left/top after the first drag
         // (before that — flex centering by the .props-modal container).
+        // During a swipe-down the dialog follows the finger.
         get modalDialogStyle() {
+            if (this.modalSwipe && this.modalSwipeDy > 0) {
+                return { transform: 'translateY(' + this.modalSwipeDy + 'px)' };
+            }
+            // On a phone the dialog is full-screen (CSS); a position left
+            // over from a desktop drag must not fight the stylesheet.
+            if (this._isNarrow()) return {};
             if (!this.modalPos) return {};
             return {
                 position: 'absolute',
@@ -3552,9 +3710,15 @@ function editorApp() {
             await navigator.clipboard.writeText(this.rawText);
             const btn = document.querySelector('.copy-btn');
             if (btn) {
-                const orig = btn.textContent;
-                btn.textContent = 'Copied!';
-                setTimeout(() => btn.textContent = orig, 1500);
+                // The header button carries the icon/label twins (Этап 2):
+                // swap the label span only — overwriting the button's
+                // textContent would destroy the structure and leave the
+                // icon glyph visible on desktop.
+                const label = btn.querySelector('.btn-label');
+                const target = label || btn;
+                const orig = target.textContent;
+                target.textContent = 'Copied!';
+                setTimeout(() => { target.textContent = orig; }, 1500);
             }
         },
 
