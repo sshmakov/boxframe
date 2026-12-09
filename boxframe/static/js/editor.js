@@ -1083,6 +1083,17 @@ function editorApp() {
             return this.pointerType === 'touch' ? 10 : 3;
         },
 
+        // Whether a pointer event belongs to a mouse/pen gesture (as opposed
+        // to touch). Falls back to the gesture type recorded at pointerdown
+        // when the event itself carries no pointerType (synthetic events in
+        // the node tests). Mouse/pen drags over a `draggable` element are
+        // HTML5 drag-and-drop — the pointer gesture is cancelled by the
+        // browser, so a `pointercancel` for them is not a release.
+        _isMouseGesture(e) {
+            const t = (e && e.pointerType) || this.pointerType || 'mouse';
+            return t === 'mouse' || t === 'pen';
+        },
+
         // Long-press duration (ms) for the touch-only gestures: toggle a
         // block into the multi-selection, arm the palette placement mode.
         _longPressMs() { return 500; },
@@ -1188,6 +1199,20 @@ function editorApp() {
                 return;
             }
             if (!this.dragMode) return;
+
+            // A MOUSE palette drag is an HTML5 drag-and-drop: the browser
+            // fires `pointercancel` immediately after `dragstart` (the
+            // pointer gesture is converted into a DnD operation — Pointer
+            // Events spec). That cancel is NOT a release. Treating it as one
+            // created the block at the cancel point (the palette, clamped to
+            // (0,0)) and cleared dragMode, so the real canvas `drop` bailed
+            // out and the drop coordinates were lost (regression after MR #9,
+            // which moved the global listeners to Pointer Events). The mouse
+            // palette drag is finished by `drop` (creation) and `dragend`
+            // (state); a cancel must leave dragMode live.
+            if (this.dragMode === 'palette' && this._isMouseGesture(e)) {
+                return;
+            }
 
             if (this.dragMode === 'pending') {
                 // The pointer didn't move past the threshold: it's a tap,
