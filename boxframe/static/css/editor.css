@@ -1391,9 +1391,9 @@ body.file-drop-active::after {
         border-left: 1px solid var(--border);
         border-bottom: none;
     }
-    .props-modal__dialog {
-        max-height: 100dvh;
-    }
+    /* В ландшафте у модалки сохраняется верхний зазор (см. основной
+       мобильный блок): затемнённая полоса сверху остаётся тапабельной
+       (тап закрывает). max-height: 100dvh накрыл бы overlay целиком. */
 }
 
 /* ── Touch input (Этап 1, issue #4) ───────────────────────
