@@ -273,7 +273,17 @@ def test_touch_resize_via_selection_handle(mobile_page: Page):
     hx, hy = hb["x"] + hb["width"] / 2, hb["y"] + hb["height"] / 2
     before = _block_coords(mobile_page, box_id)
 
-    _touch_drag(mobile_page, hx, hy, hx + 3 * m["cw"], hy + 2 * m["ch"])
+    # pointerdown must land on the handle itself (the canvas handler
+    # ignores presses inside the selection frame); the moves and the
+    # release are tracked by the document-level pointer listeners.
+    _dispatch_pointer_on(mobile_page, ".block-selection .sel-resize--se",
+                         "pointerdown", hx, hy)
+    for i in range(1, 9):
+        t = i / 8
+        _dispatch_pointer(mobile_page, "pointermove",
+                          hx + 3 * m["cw"] * t, hy + 2 * m["ch"] * t)
+        mobile_page.wait_for_timeout(15)
+    _dispatch_pointer(mobile_page, "pointerup", hx + 3 * m["cw"], hy + 2 * m["ch"])
     mobile_page.wait_for_timeout(400)
 
     # the block grew: width/height increased (stored size changes)
@@ -321,13 +331,16 @@ def test_palette_placement_mode_adds_block(mobile_page: Page):
     layout_id, (box_id,) = _create_layout_with_block(mobile_page, [
         {"block_type": "box", "x": 2, "y": 2, "width": 8, "height": 4},
     ])
-    # long-press the "button" palette button (arms placement mode)
-    btn = mobile_page.locator(".palette-btn").filter(has_text="button").first
-    bb = btn.bounding_box()
+    # long-press the "button" palette button (arms placement mode).
+    # pointerdown must land on the palette button itself (its own
+    # pointerdown handler arms the long-press); the release is caught by
+    # the document-level pointerup listener.
+    sel = '.palette-btn[data-block-type="button"]'
+    bb = mobile_page.locator(sel).first.bounding_box()
     bx, by = bb["x"] + bb["width"] / 2, bb["y"] + bb["height"] / 2
-    _dispatch_pointer_on(mobile_page, btn, "pointerdown", bx, by)
+    _dispatch_pointer_on(mobile_page, sel, "pointerdown", bx, by)
     mobile_page.wait_for_timeout(650)
-    _dispatch_pointer_on(mobile_page, btn, "pointerup", bx, by)
+    _dispatch_pointer(mobile_page, "pointerup", bx, by)
     mobile_page.wait_for_timeout(150)
     assert _app_state(mobile_page)["placement"] == "button"
 
@@ -344,8 +357,10 @@ def test_palette_placement_mode_adds_block(mobile_page: Page):
     assert _app_state(mobile_page)["placement"] is None
 
 
-def _dispatch_pointer_on(page: Page, handle, etype: str, x: float, y: float, pid: int = 1) -> None:
-    """Dispatch a synthetic touch PointerEvent on a specific element."""
+def _dispatch_pointer_on(page: Page, selector: str, etype: str, x: float, y: float, pid: int = 1) -> None:
+    """Dispatch a synthetic touch PointerEvent on the element matching
+    ``selector`` (bubbles to document, so the global pointermove/up
+    listeners see it too)."""
     page.evaluate(
         """(args) => {
             const [sel, etype, x, y, pid] = args;
