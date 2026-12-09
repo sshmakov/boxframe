@@ -162,11 +162,9 @@
     white-space: nowrap;
 }
 
-.palette-btn:hover {
-    background: #16213e;
-    border-color: #0f3460;
-    color: var(--accent);
-}
+/* Hover affordances live in the `@media (hover: hover)` block at the end
+   of the file (issue #4) — a touch device must not show a "sticky" hover
+   state after a tap. */
 
 .palette-btn[draggable="true"] { cursor: grab; }
 .palette-btn[draggable="true"]:active { cursor: grabbing; }
@@ -190,9 +188,11 @@
     border: 1px solid transparent;
 }
 
-.block-item:hover {
-    background: #16213e;
-    border-color: var(--border);
+@media (hover: hover) {
+    .block-item:hover {
+        background: #16213e;
+        border-color: var(--border);
+    }
 }
 
 .block-item--selected {
@@ -238,9 +238,11 @@
     transition: all 0.15s;
 }
 
-.order-btn:hover:not(:disabled) {
-    color: var(--accent);
-    border-color: var(--accent);
+@media (hover: hover) {
+    .order-btn:hover:not(:disabled) {
+        color: var(--accent);
+        border-color: var(--accent);
+    }
 }
 
 .order-btn:disabled {
@@ -271,6 +273,15 @@
     position: relative;
     width: 100%;
     height: 100%;
+    /* Touch (issue #4): the canvas is a two-axis scroller at rest, so the
+       browser keeps panning it with a finger drag. During a block/marquee
+       drag JS adds .is-interacting → touch-action: none, so the gesture
+       is not stolen for scrolling (see _setCanvasInteracting in editor.js). */
+    touch-action: pan-x pan-y;
+}
+
+.canvas-container.is-interacting {
+    touch-action: none;
 }
 
 .canvas-drag-overlay {
@@ -363,6 +374,12 @@ body.file-drop-active::after {
     position: absolute;
     pointer-events: auto;
     z-index: 10;
+    /* touch-action is NOT inherited, and a block overlay is what sits
+       under the finger when a block is dragged. Without `none` the browser
+       may claim the gesture for panning the canvas and fire pointercancel,
+       so the block would never move (issue #4). The canvas container keeps
+       pan-x pan-y, so empty-canvas panning still works. */
+    touch-action: none;
 }
 
 .block-inner {
@@ -418,7 +435,11 @@ body.file-drop-active::after {
 .block-line--v.block-line--double { border-left: 3px double rgba(136, 136, 170, 0.5); }
 .block-line--v.block-line--none { border-left: 1px dashed rgba(136, 136, 170, 0.3); }
 
-/* Resize handle — bottom-right corner (round dot, shown on hover) */
+/* Resize handle — bottom-right corner (round dot). Shown on hover of the
+   block (issue #4): the old JS mouseenter/mouseleave .visible toggling is
+   gone, the reveal is pure CSS and gated on @media (hover: hover) below,
+   so a touch device never shows it (no hover) and resizes via the
+   selection frame's corner handles instead. */
 .resize-handle {
     position: absolute;
     right: -1px;
@@ -432,11 +453,38 @@ body.file-drop-active::after {
     opacity: 0;
     transition: opacity 0.15s;
     z-index: 20;
+    /* Invisible enlarged hit-zone (issue #4): the visible dot stays 14px
+       but the pseudo-element extends the tappable area to ≥44px without
+       moving the dot. */
+    touch-action: none;
 }
 
+/* Enlarged touch hit-zone (44px) — only on touch/coarse-pointer devices,
+   so a mouse keeps the exact 14px target and never gets a click stolen
+   near a block corner (issue #4: no regressions for the mouse). */
+@media (hover: none), (pointer: coarse) {
+    .resize-handle::before {
+        content: "";
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 44px;
+        height: 44px;
+        transform: translate(-50%, -50%);
+    }
+}
+
+/* Kept for the JS-free reveal path (a selected block's own handle is
+   suppressed by the selection frame's handle). */
 .resize-handle.visible { opacity: 1; }
 
-.resize-handle:hover { background-color: #e94560; }
+@media (hover: hover) {
+    .block-preview:hover .resize-handle { opacity: 1; }
+    /* A selected block shows the selection frame's own corner handles —
+       suppress its hover handle to avoid a double icon (as before). */
+    .block-preview--selected:hover .resize-handle { opacity: 0; }
+    .resize-handle:hover { background-color: #e94560; }
+}
 
 /* ── Selection frame (single-click selection) ───────────── */
 .block-selection {
@@ -468,6 +516,25 @@ body.file-drop-active::after {
     border-radius: 50%;
     pointer-events: auto;
     transition: background-color 0.15s;
+    /* The selection frame's corner handles are the touch resize entry
+       point (issue #4): an invisible pseudo-element enlarges the hit-zone
+       to 44×44 while the visible dot stays 14px. */
+    touch-action: none;
+}
+
+/* Enlarged touch hit-zone (44px) — only on touch/coarse pointers, so a
+   mouse keeps the exact 14px target and a click near a selection corner
+   is never stolen (issue #4: no regressions for the mouse). */
+@media (hover: none), (pointer: coarse) {
+    .sel-resize::before {
+        content: "";
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 44px;
+        height: 44px;
+        transform: translate(-50%, -50%);
+    }
 }
 
 .sel-resize--nw { left: calc(-7px - var(--sel-ox, 0px)); top: calc(-7px - var(--sel-oy, 0px)); cursor: nwse-resize; }
@@ -475,7 +542,9 @@ body.file-drop-active::after {
 .sel-resize--sw { left: calc(-7px - var(--sel-ox, 0px)); bottom: calc(-7px - var(--sel-oy, 0px)); cursor: nesw-resize; }
 .sel-resize--se { right: calc(-7px - var(--sel-ox, 0px)); bottom: calc(-7px - var(--sel-oy, 0px)); cursor: nwse-resize; }
 
-.sel-resize:hover { background-color: #ff6b81; }
+@media (hover: hover) {
+    .sel-resize:hover { background-color: #ff6b81; }
+}
 
 /* Grid partition handles (0067) — one per inner partition of a selected
    grid. A thin hit zone along the whole partition line (transparent) +
@@ -496,12 +565,41 @@ body.file-drop-active::after {
     width: 6px;
     margin-left: -3px;
     cursor: col-resize;
+    /* Enlarge the touch hit-zone across the partition (issue #4): the
+       visible pill stays thin, the pseudo-element widens the tappable
+       strip to 44px centered on the line. */
+    touch-action: none;
 }
 
 .grid-handle--h {
     height: 6px;
     margin-top: -3px;
     cursor: row-resize;
+    touch-action: none;
+}
+
+/* Enlarged touch hit-zone across the partition — only on touch/coarse
+   pointers (issue #4): a mouse keeps the thin 6px strip. */
+@media (hover: none), (pointer: coarse) {
+    .grid-handle--v::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 50%;
+        width: 44px;
+        transform: translateX(-50%);
+    }
+
+    .grid-handle--h::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 50%;
+        height: 44px;
+        transform: translateY(-50%);
+    }
 }
 
 .grid-handle::after {
@@ -529,8 +627,10 @@ body.file-drop-active::after {
     margin-left: -7px;
 }
 
-.grid-handle:hover::after,
-.grid-handle:active::after { background-color: #ff6b81; }
+@media (hover: hover) {
+    .grid-handle:hover::after,
+    .grid-handle:active::after { background-color: #ff6b81; }
+}
 
 /* ── Marquee (rubber-band) selection rectangle ─────────── */
 .marquee {
@@ -613,7 +713,9 @@ body.file-drop-active::after {
     padding: 0 2px;
 }
 
-.block-props__close:hover { color: var(--accent); }
+@media (hover: hover) {
+    .block-props__close:hover { color: var(--accent); }
+}
 
 /* The panel body scrolls internally when the open sections exceed the
    max height (the position clamp in propsPanelStyle uses the real panel
@@ -747,7 +849,9 @@ body.file-drop-active::after {
     padding: 0 2px;
 }
 
-.props-modal__close:hover { color: var(--accent); }
+@media (hover: hover) {
+    .props-modal__close:hover { color: var(--accent); }
+}
 
 /* The body scrolls internally when the sections exceed the dialog
    height (all sections open, no collapse) */
@@ -810,13 +914,15 @@ body.file-drop-active::after {
     transition: all 0.15s;
 }
 
-.action-btn:hover {
-    border-color: var(--accent);
-    color: var(--accent);
-}
+@media (hover: hover) {
+    .action-btn:hover {
+        border-color: var(--accent);
+        color: var(--accent);
+    }
 
-.action-btn--danger:hover {
-    background: rgba(233, 69, 96, 0.12);
+    .action-btn--danger:hover {
+        background: rgba(233, 69, 96, 0.12);
+    }
 }
 
 /* Line Style: icon-only buttons showing the box-drawing glyph of the style */
@@ -839,9 +945,11 @@ body.file-drop-active::after {
     transition: all 0.15s;
 }
 
-.style-btn:hover {
-    border-color: var(--accent);
-    color: var(--accent);
+@media (hover: hover) {
+    .style-btn:hover {
+        border-color: var(--accent);
+        color: var(--accent);
+    }
 }
 
 .style-btn--active {
@@ -1028,5 +1136,176 @@ body.file-drop-active::after {
 @media (max-width: 767px) and (orientation: landscape) {
     .editor-sidebar {
         max-height: 40vh;
+    }
+}
+
+/* ── Touch input (Этап 1, issue #4) ───────────────────────
+   1. Hover-аффордансы — только на устройствах с настоящим hover
+      (`@media (hover: hover)`). На тач-экране :hover «залипает» после
+      тапа, поэтому hover-подсветка списка элементов, палитры, кнопок и
+      ручек ресайза там не показывается.
+   2. Touch-цели ≥ 44×44px: у мелких контролов невидимая расширенная
+      хит-зона (псевдоэлемент с отрицательным inset / фиксированный
+      квадрат 44px), у кнопок палитры и .btn-sm — min-height на малых
+      экранах.
+   3. Поля ввода на малых экранах — font-size 16px: iOS Safari
+      автоматически зумит страницу при фокусе поля с шрифтом < 16px.
+   ──────────────────────────────────────────────────────── */
+
+/* Hover-only affordances (the rules moved out of the base flow above). */
+@media (hover: hover) {
+    .palette-btn:hover {
+        background: #16213e;
+        border-color: #0f3460;
+        color: var(--accent);
+    }
+}
+
+/* Enlarged invisible hit-zones for the small controls (issue #4). The
+   visible glyph stays its original size; the pseudo-element grows the
+   tappable box to ≥44px. */
+.order-btn,
+.delete-block,
+.block-props__close,
+.props-modal__close {
+    position: relative;
+}
+
+/* The panel/modal close buttons are isolated (no clickable neighbour),
+   so a plain 44px zone is safe at every width. */
+.block-props__close::before,
+.props-modal__close::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+}
+
+/* The element-list row (↓ ↑ ×) is different: three ~16px controls sit
+   ~18px apart, so a 44px square per control physically covers its
+   neighbours' centres. On a mouse that is a bug — a click aimed at ↓
+   landed on the ↑ zone ("↑ intercepts pointer events", the desktop
+   move-order e2e regression of this branch), and no z-index fixes it
+   because equal-z-index zones resolve by DOM order. The enlarged zones
+   are therefore gated to coarse pointers (touch): a finger needs them,
+   and the touch e2e never click-targets these neighbours, while a mouse
+   keeps the exact small buttons and never gets a neighbour's click
+   stolen. */
+@media (hover: none), (pointer: coarse) {
+    .order-btn::before,
+    .delete-block::before {
+        content: "";
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 44px;
+        height: 44px;
+        transform: translate(-50%, -50%);
+    }
+}
+
+/* Placement mode (touch palette flow): the armed type is highlighted and
+   a hint strip explains the next tap. */
+.placement-hint {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 8px;
+    padding: 6px 8px;
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+    background: rgba(233, 69, 96, 0.12);
+    color: var(--accent);
+    font-size: 11px;
+}
+
+.placement-hint__cancel {
+    background: none;
+    border: none;
+    color: var(--accent);
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+    padding: 0 2px;
+    position: relative;
+}
+
+.placement-hint__cancel::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+}
+
+.palette-btn--armed {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: rgba(233, 69, 96, 0.12);
+}
+
+/* Touch targets ≥44px on small screens (xs/sm) for the palette and the
+   header buttons — the pointer hit-zones above cover the canvas handles
+   and the row action buttons at every width. */
+@media (max-width: 767px) {
+    .palette-btn {
+        min-height: 44px;
+    }
+    .btn-sm {
+        min-height: 44px;
+    }
+    .action-btn {
+        min-height: 44px;
+    }
+    .style-btn {
+        min-height: 44px;
+    }
+    .block-item {
+        min-height: 44px;
+    }
+    .dropdown__item {
+        min-height: 44px;
+    }
+
+    /* iOS auto-zoom guard: a focused field with font-size < 16px zooms
+       the page. Every text/number/select control in the editor reaches
+       16px on small screens. */
+    .prop input,
+    .prop select,
+    .prop textarea,
+    .prop--inline input,
+    .block-edit-overlay textarea {
+        font-size: 16px;
+    }
+}
+
+/* The same guarantees keyed on the INPUT MODALITY, not the viewport
+   width. A landscape phone (iPhone 13 / Pixel 7 → 844–915 CSS px) is
+   wider than the sm breakpoint, so the width-keyed block above never
+   applies there — yet the device is still touch: its targets must reach
+   44px and its fields 16px (issue #4: the landscape e2e profiles caught
+   exactly this — palette buttons stayed 28px and fields 12px). Coarse
+   pointers are the real signal for "finger input". */
+@media (hover: none), (pointer: coarse) {
+    .palette-btn,
+    .btn-sm,
+    .action-btn,
+    .style-btn,
+    .block-item,
+    .dropdown__item {
+        min-height: 44px;
+    }
+    .prop input,
+    .prop select,
+    .prop textarea,
+    .prop--inline input,
+    .block-edit-overlay textarea {
+        font-size: 16px;
     }
 }

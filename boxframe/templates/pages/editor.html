@@ -62,15 +62,24 @@
         <aside class="editor-sidebar">
             <div class="editor-components">
                 <div class="section-title">Components</div>
+                <!-- Placement mode (touch, issue #4): the armed type is
+                     highlighted; a tap on the canvas drops it there. -->
+                <div class="placement-hint" x-show="placementType" x-cloak>
+                    <span x-text="'Tap the canvas to place: ' + placementType"></span>
+                    <button class="placement-hint__cancel" @click="cancelPlacement()"
+                            title="Cancel placement (Esc)">×</button>
+                </div>
                 <div class="palette-grid">
                     <template x-for="type in blockTypes" :key="type">
                         <button class="palette-btn"
-                                @click="addBlock(type)"
+                                :class="{ 'palette-btn--armed': placementType === type }"
+                                @click="onPaletteClick(type)"
+                                @pointerdown="onPalettePointerDown($event)"
                                 @dragstart="onPaletteDragStart($event)"
                                 @dragend="onPaletteDragEnd($event)"
                                 :data-block-type="type"
                                 draggable="true"
-                                :title="'Drag to canvas or click to add at (1,1)'">
+                                :title="'Drag to canvas or click to add at (1,1); long-press to place by tap'">
                             <span x-text="type"></span>
                         </button>
                     </template>
@@ -86,17 +95,18 @@
                              :style="'padding-left:' + (8 + block._depth * 16) + 'px'"
                              :data-coords="block.x + ',' + block.y"
                              @click="onListItemClick($event, block.id)"
-                             @mouseenter="setHover(block.id)"
-                             @mouseleave="clearHover(block.id)"
+                             @pointerenter="onRowPointerEnter($event, block.id)"
+                             @pointerleave="onRowPointerLeave($event, block.id)"
+                             @pointerdown="onRowPointerDown($event, block.id)"
                              :title="'Shift/Ctrl+click — add to selection | (' + block.x + ',' + block.y + ') z#' + block.order">
                             <span class="block-item__info">
                                 <span class="block-item__tree" x-text="block._isContainer ? '▾' : (block._depth > 0 ? '·' : '')"></span>
                                 <strong x-text="block.block_type"></strong>
                             </span>
                             <span class="block-actions">
-                                <button class="order-btn" @click.stop="moveBlockOrder(block.id, -1)" :disabled="!canMoveDown(block.id)" title="Move down (lower z-index)">↓</button>
-                                <button class="order-btn" @click.stop="moveBlockOrder(block.id, 1)" :disabled="!canMoveUp(block.id)" title="Move up (higher z-index)">↑</button>
-                                <button class="delete-block" @click.stop="deleteBlock(block.id)" title="Delete">×</button>
+                                <button class="order-btn" @click.stop="moveBlockOrder(block.id, -1)" :disabled="!canMoveDown(block.id)" aria-label="Move down (lower z-index)" title="Move down (lower z-index)">↓</button>
+                                <button class="order-btn" @click.stop="moveBlockOrder(block.id, 1)" :disabled="!canMoveUp(block.id)" aria-label="Move up (higher z-index)" title="Move up (higher z-index)">↑</button>
+                                <button class="delete-block" @click.stop="deleteBlock(block.id)" aria-label="Delete" title="Delete">×</button>
                             </span>
                         </div>
                     </template>
@@ -112,7 +122,7 @@
                  @dragover.prevent="onCanvasDragOver($event)"
                  @dragleave="onCanvasDragLeave($event)"
                  @drop="onCanvasDrop($event)"
-                 @mousedown="onCanvasMouseDown($event)"
+                 @pointerdown="onCanvasPointerDown($event)"
                  @dblclick="onCanvasDblClick($event)">
                 <div class="canvas-drag-overlay"></div>
                 <div x-html="htmlPreview"></div>
@@ -124,13 +134,13 @@
                      :style="selectionStyle">
                     <div class="block-selection__frame"></div>
                     <div class="sel-resize sel-resize--nw" data-corner="nw"
-                         @mousedown="onSelectionResizeMouseDown($event)" title="Drag to resize"></div>
+                         @pointerdown="onSelectionResizePointerDown($event)" title="Drag to resize"></div>
                     <div class="sel-resize sel-resize--ne" data-corner="ne"
-                         @mousedown="onSelectionResizeMouseDown($event)" title="Drag to resize"></div>
+                         @pointerdown="onSelectionResizePointerDown($event)" title="Drag to resize"></div>
                     <div class="sel-resize sel-resize--sw" data-corner="sw"
-                         @mousedown="onSelectionResizeMouseDown($event)" title="Drag to resize"></div>
+                         @pointerdown="onSelectionResizePointerDown($event)" title="Drag to resize"></div>
                     <div class="sel-resize sel-resize--se" data-corner="se"
-                         @mousedown="onSelectionResizeMouseDown($event)" title="Drag to resize"></div>
+                         @pointerdown="onSelectionResizePointerDown($event)" title="Drag to resize"></div>
                     <!-- Grid (0067): handles on the inner partitions — a
                          single grid selection only; dragging a handle
                          resizes the adjacent column/row -->
@@ -140,14 +150,14 @@
                                 <div class="grid-handle grid-handle--v"
                                      :style="`left:${h.left}px;top:${h.top}px;height:${h.height}px;`"
                                      :data-axis="'v'" :data-index="h.i"
-                                     @mousedown="onGridHandleMouseDown($event)"
+                                     @pointerdown="onGridHandlePointerDown($event)"
                                      title="Drag to resize the column"></div>
                             </template>
                             <template x-for="h in gridHandles.h" :key="'gh' + h.j">
                                 <div class="grid-handle grid-handle--h"
                                      :style="`left:${h.left}px;top:${h.top}px;width:${h.width}px;`"
                                      :data-axis="'h'" :data-index="h.j"
-                                     @mousedown="onGridHandleMouseDown($event)"
+                                     @pointerdown="onGridHandlePointerDown($event)"
                                      title="Drag to resize the row"></div>
                             </template>
                         </div>
@@ -177,6 +187,9 @@
                         <button class="action-btn action-btn--danger"
                                 @click="deleteSelection()"
                                 title="Delete selected block(s) (Del)">✕ Delete</button>
+                        <button class="action-btn edit-text-btn" @click="editSelectedText()"
+                                :disabled="!canEditText(selectedBlock)"
+                                title="Edit the block text (double-click on the canvas)">✎ Edit text</button>
                         <button class="action-btn props-modal-btn" @click="openPropsModal()"
                                 title="Open all properties (Esc to close)">⚙ Properties</button>
                     </div>
@@ -210,7 +223,7 @@
         <div class="props-modal__overlay"></div>
         <div class="props-modal__dialog" role="dialog" aria-modal="true"
              :style="modalDialogStyle">
-            <div class="props-modal__head" @mousedown="startModalDrag($event)">
+            <div class="props-modal__head" @pointerdown="startModalDrag($event)">
                 <span class="props-modal__type" x-text="panelTitle"></span>
                 <button class="props-modal__close" x-ref="propsModalClose"
                         @click="closePropsModal()"

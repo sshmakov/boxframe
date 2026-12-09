@@ -2090,8 +2090,10 @@ def test_static_editor_panel_matches_web_layout(page: Page):
     panel = page.locator(".block-props")
     expect(panel).to_be_visible()
 
-    # Duplicate / Copy / Delete / Properties
-    expect(panel.locator(".block-props__actions .action-btn")).to_have_count(4)
+    # Duplicate / Copy / Delete / Edit text / Properties (the Edit text
+    # button was added by the touch-input work, issue #4 — both markups
+    # carry it, so the static editor keeps the web panel layout)
+    expect(panel.locator(".block-props__actions .action-btn")).to_have_count(5)
 
     # Primary sections only (task 0054): Style, Fill, Text
     expect(panel.locator(".props-section")).to_have_count(3)

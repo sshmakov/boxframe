@@ -155,3 +155,155 @@ def test_redirect_entry_pages_use_dvh_pair():
         html = path.read_text(encoding="utf-8")
         assert "height: 100vh;" in html and "height: 100dvh;" in html, \
             f"{path.name}: missing the 100vh/100dvh fallback pair"
+
+
+# ── Touch input (Этап 1 — issue #4) ───────────────────────────────────
+# These lock in the touch-input guarantees stage 1 adds, without a
+# browser. Behavioural coverage lives in tests/e2e/test_touch.py.
+
+def _media_bodies(css: str, condition: str) -> str:
+    """Concatenate the bodies of every ``@media`` block matching
+    ``condition``.
+
+    The nested rule blocks are indented, so the outer ``}`` is the first
+    one at column zero — that is where the non-greedy body ends.
+    """
+    bodies = [
+        m.group(1) for m in re.finditer(
+            rf"@media\s*{condition}\s*\{{(.*?)\n\}}", css, re.DOTALL)
+    ]
+    return "\n".join(bodies)
+
+
+def _hover_media_blocks(css: str) -> str:
+    """Concatenate the bodies of every ``@media (hover: hover)`` block."""
+    return _media_bodies(css, r"\(hover:\s*hover\)")
+
+
+def _rule_bodies_for(css: str, selector: str) -> list[str]:
+    """Bodies of every rule whose selector list contains ``selector``.
+
+    Handles grouped selectors (``.a::before, .b::before { … }``), which a
+    plain ``selector {`` search would miss.
+    """
+    out = []
+    for m in re.finditer(r"([^{}]+)\{([^{}]*)\}", css):
+        sel_group = m.group(1)
+        # split the comma-separated selector list, ignoring comments
+        sels = [s.strip() for s in re.sub(r"/\*.*?\*/", "", sel_group,
+                                          flags=re.DOTALL).split(",")]
+        if any(s.endswith(selector) or s == selector for s in sels):
+            out.append(m.group(2))
+    return out
+
+
+def test_canvas_has_touch_action():
+    """The canvas is a touch scroller at rest and locks during a drag."""
+    block = re.search(r"\.canvas-container\s*\{([^}]*)\}", EDITOR_CSS).group(1)
+    assert re.search(r"touch-action:\s*pan-x pan-y;", block), \
+        "canvas-container must keep pan-x pan-y at rest"
+    interacting = re.search(
+        r"\.canvas-container\.is-interacting\s*\{([^}]*)\}", EDITOR_CSS)
+    assert interacting, "no .canvas-container.is-interacting rule"
+    assert re.search(r"touch-action:\s*none;", interacting.group(1)), \
+        "is-interacting must set touch-action: none"
+
+
+def test_canvas_handles_disable_browser_gestures():
+    """The block overlays and the resize / selection / grid handles opt out
+    of browser gestures (touch-action is not inherited)."""
+    for sel in (".block-preview", ".resize-handle", ".sel-resize",
+                ".grid-handle--v", ".grid-handle--h"):
+        block = re.search(re.escape(sel) + r"\s*\{([^}]*)\}", EDITOR_CSS)
+        assert block, f"missing rule for {sel}"
+        assert re.search(r"touch-action:\s*none;", block.group(1)), \
+            f"{sel} must set touch-action: none"
+
+
+def test_hover_affordances_are_gated():
+    """Hover-only styling lives inside ``@media (hover: hover)`` so a touch
+    device never shows a sticky hover state after a tap (issue #4)."""
+    hover = _hover_media_blocks(EDITOR_CSS)
+    for sel in (".palette-btn:hover", ".block-item:hover",
+                ".order-btn:hover", ".sel-resize:hover",
+                ".block-props__close:hover", ".props-modal__close:hover",
+                ".action-btn:hover", ".style-btn:hover",
+                ".block-preview:hover .resize-handle"):
+        assert sel in hover, f"{sel} not found inside a @media (hover: hover) block"
+    # the base flow must NOT carry these hover rules any more
+    base = re.sub(r"@media\s*\(hover:\s*hover\)\s*\{.*?\n\}", "", EDITOR_CSS,
+                  flags=re.DOTALL)
+    for sel in (".palette-btn:hover", ".block-item:hover"):
+        assert sel not in base, f"{sel} still present outside @media (hover: hover)"
+
+
+def test_small_controls_have_44px_hit_zones():
+    """The tiny controls get an invisible 44px hit-zone pseudo-element."""
+    for sel in (".order-btn", ".delete-block", ".block-props__close",
+                ".props-modal__close", ".resize-handle", ".sel-resize"):
+        bodies = _rule_bodies_for(EDITOR_CSS, sel + "::before")
+        assert bodies, f"missing ::before hit-zone for {sel}"
+        assert any(re.search(r"width:\s*44px;", b) and
+                   re.search(r"height:\s*44px;", b) for b in bodies), \
+            f"{sel}::before hit-zone is not 44x44"
+
+
+def test_touch_targets_min_height_on_small_screens():
+    """Palette / header / action buttons reach 44px min-height under sm."""
+    sm = _media_bodies(EDITOR_CSS, r"\(max-width:\s*767px\)")
+    for sel in (".palette-btn", ".btn-sm", ".action-btn", ".style-btn"):
+        assert re.search(re.escape(sel) + r"[^{]*\{[^}]*min-height:\s*44px;", sm), \
+            f"{sel} lacks min-height: 44px under @media (max-width: 767px)"
+
+
+def test_input_fields_16px_on_small_screens():
+    """Editor fields reach font-size 16px under sm (iOS auto-zoom guard)."""
+    sm = _media_bodies(EDITOR_CSS, r"\(max-width:\s*767px\)")
+    assert re.search(r"\.prop input[^{]*\{[^}]*font-size:\s*16px;", sm), \
+        "editor fields must be font-size: 16px under sm"
+    # the inline content editor textarea too
+    assert "block-edit-overlay textarea" in sm, \
+        "the inline editor textarea is not covered by the 16px rule"
+
+
+def test_page_fields_16px_and_targets_on_small_screens():
+    """style.css: page inputs are 16px and buttons reach 44px under sm."""
+    sm = _media_bodies(STYLE_CSS, r"\(max-width:\s*767px\)")
+    assert re.search(r"font-size:\s*16px;", sm), \
+        "page inputs must be font-size: 16px under sm"
+    assert re.search(r"\.btn,[^{]*\{[^}]*min-height:\s*44px;", sm), \
+        "page buttons must reach min-height: 44px under sm"
+
+
+def test_element_list_rows_use_pointer_events_not_hover():
+    """The elements-tree rows drive the canvas highlight through Pointer
+    Events, not ``@mouseenter``/``@mouseleave`` (issue #4): a tap on a
+    touch device must not leave a sticky highlight behind."""
+    for path in (TEMPLATES / "pages" / "editor.html",
+                 STATIC / "editor" / "index.html"):
+        html = path.read_text(encoding="utf-8")
+        assert "@mouseenter" not in html and "@mouseleave" not in html, \
+            f"{path.name}: the rows still bind Alpine hover handlers"
+        for attr in ("@pointerenter", "@pointerleave", "@pointerdown"):
+            assert attr in html, f"{path.name}: missing {attr} on the rows"
+
+
+def test_layout_checkbox_touch_target_on_small_screens():
+    """The label wrapping a layout checkbox is a 44px touch target on
+    sm (issue #4: every interactive element ≥ 44x44)."""
+    sm = _media_bodies(STYLE_CSS, r"\(max-width:\s*767px\)")
+    block = re.search(r"\.layout-checkbox\s*\{([^}]*)\}", sm)
+    assert block, "no .layout-checkbox rule under @media (max-width: 767px)"
+    body = block.group(1)
+    assert re.search(r"min-height:\s*44px;", body) and \
+        re.search(r"min-width:\s*44px;", body), \
+        "the layout-checkbox label must be a 44x44 touch target under sm"
+
+
+def test_number_property_inputs_have_inputmode():
+    """Numeric property inputs request a numeric keypad (properties.js)."""
+    props_js = (STATIC / "js" / "core" / "properties.js").read_text(encoding="utf-8")
+    num_input = re.search(r"<input type=\"number\"[^>]*>", props_js, re.DOTALL)
+    assert num_input, "no number input found in properties.js"
+    assert "inputmode=\"numeric\"" in num_input.group(0), \
+        "number input must set inputmode=\"numeric\""

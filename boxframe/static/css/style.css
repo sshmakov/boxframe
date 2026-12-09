@@ -308,6 +308,34 @@ pre {
     .grid { grid-template-columns: 1fr; }
     .form-row { flex-direction: column; align-items: stretch; }
     .input-sm { width: 100%; }
+
+    /* Touch input (Этап 1, issue #4): интерактивные элементы — не меньше
+       44×44px; поля — font-size 16px против авто-зума iOS Safari при
+       фокусе. */
+    .btn,
+    .btn-sm {
+        min-height: 44px;
+    }
+    /* The checkbox itself stays compact; the label wrapping it is the
+       touch target and reaches 44×44 (issue #4). */
+    .layout-checkbox {
+        min-width: 44px;
+        min-height: 44px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding-top: 0;
+    }
+    .layout-checkbox input[type="checkbox"] {
+        width: 28px;
+        height: 28px;
+    }
+    .input,
+    .input-sm,
+    textarea,
+    select {
+        font-size: 16px;
+    }
 }
 
 /* xs: маленький телефон (iPhone SE) — плотнее типографика/отступы */

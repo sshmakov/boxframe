@@ -36,7 +36,15 @@ def test_new_project_button(page: Page):
 
 
 def test_delete_button_exists(page: Page):
-    """Test that delete buttons exist on project cards."""
+    """Test that delete buttons exist on project cards.
+
+    Self-contained: the autouse cleanup deletes every ``E2E:`` project
+    after each test, so the index is empty at the start of this one —
+    it must seed its own project rather than rely on leaked state.
+    """
+    requests.post(
+        f"{BASE_URL}/api/projects/", json={"name": "E2E: Delete Btn"}, timeout=5
+    )
     page.goto(BASE_URL)
 
     # Delete buttons should exist in the DOM
