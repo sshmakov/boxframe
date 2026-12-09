@@ -124,6 +124,26 @@ CASES = [
         "\n   hello\n",
     ),
     (
+        "align_center",
+        "┌──────────┐\n│  hello   │\n└──────────┘",
+    ),
+    (
+        "align_right",
+        "┌──────────┐\n│     world│\n└──────────┘",
+    ),
+    (
+        "grid_unequal_widths",
+        "┌───┬──┬───┐\n│   │  │   │\n│   │  │   │\n├───┼──┼───┤\n│   │  │   │\n│   │  │   │\n└───┴──┴───┘",
+    ),
+    (
+        "hline_with_arrows",
+        "\n\n◀──────▶\n\n",
+    ),
+    (
+        "vline_with_arrows",
+        "  ▲\n  │\n  │\n  ▼\n",
+    ),
+    (
         "empty",
         "",
     ),

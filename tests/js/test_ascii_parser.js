@@ -237,3 +237,60 @@ test("round-trip: attached footer", () => {
     const reRendered = render(r.blocks, 24, 10);
     assert.strictEqual(reRendered, art);
 });
+
+// ── Improvement #1: text_align / vertical_align inference ───────────
+
+test("impr1: centered content sets text_align=center", () => {
+    const r = parseAscii("┌──────────┐\n│  hello   │\n└──────────┘");
+    assert.strictEqual(r.blocks[0].meta.text_align, "center");
+});
+
+test("impr1: left content sets text_align=left", () => {
+    const r = parseAscii("┌──────────┐\n│hello     │\n└──────────┘");
+    assert.strictEqual(r.blocks[0].meta.text_align, "left");
+});
+
+test("impr1: right content sets text_align=right", () => {
+    const r = parseAscii("┌──────────┐\n│     world│\n└──────────┘");
+    assert.strictEqual(r.blocks[0].meta.text_align, "right");
+});
+
+test("impr1: vertical_align=middle when content vertically centered", () => {
+    const r = parseAscii("┌──────────┐\n│          │\n│  hi      │\n│          │\n└──────────┘");
+    assert.strictEqual(r.blocks[0].meta.vertical_align, "middle");
+});
+
+// ── Improvement #6: grid col_widths / row_heights from junctions ────
+
+test("impr6: grid col_widths and row_heights extracted", () => {
+    const art = "┌───┬──┬───┐\n│   │  │   │\n│   │  │   │\n├───┼──┼───┤\n│   │  │   │\n│   │  │   │\n└───┴──┴───┘";
+    const r = parseAscii(art);
+    const grid = r.blocks.find(b => b.block_type === "grid");
+    assert.deepStrictEqual(grid.meta.col_widths, [3, 3, 4]);
+    assert.deepStrictEqual(grid.meta.row_heights, [2, 3]);
+    const reRendered = render(r.blocks, 14, 8);
+    assert.strictEqual(reRendered, art);
+});
+
+// ── Improvement #7: arrow glyph detection on hline/vline ────────────
+
+test("impr7: hline arrow_start/arrow_end detected", () => {
+    const r = parseAscii("\n\n◀──────▶\n\n");
+    const hl = r.blocks.find(b => b.block_type === "hline");
+    assert.strictEqual(hl.meta.arrow_start, "arrow");
+    assert.strictEqual(hl.meta.arrow_end, "arrow");
+});
+
+test("impr7: vline arrow_start/arrow_end detected", () => {
+    const r = parseAscii("  ▲\n  │\n  │\n  ▼\n");
+    const vl = r.blocks.find(b => b.block_type === "vline");
+    assert.strictEqual(vl.meta.arrow_start, "arrow");
+    assert.strictEqual(vl.meta.arrow_end, "arrow");
+});
+
+test("impr7: plain hline has no arrow meta", () => {
+    const r = parseAscii("\n\n──────────\n\n");
+    const hl = r.blocks.find(b => b.block_type === "hline");
+    assert.ok(!("arrow_start" in hl.meta));
+    assert.ok(!("arrow_end" in hl.meta));
+});

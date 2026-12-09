@@ -283,7 +283,12 @@ def _classify_rectangles(grid: list[list[str]], rects: list[Rect]) -> list[Rect]
         if _has_grid_partitions(grid, r):
             r.block_type = "grid"
             cols, rows = _grid_dims(grid, r)
+            col_widths, row_heights = _grid_cell_sizes(grid, r)
             r.meta = {"cols": cols, "rows": rows}
+            if col_widths and len(col_widths) == cols:
+                r.meta["col_widths"] = col_widths
+            if row_heights and len(row_heights) == rows:
+                r.meta["row_heights"] = row_heights
         elif _is_button_by_centering(grid, r):
             r.block_type = "button"
 
@@ -376,6 +381,61 @@ def _grid_dims(grid: list[list[str]], r: Rect) -> tuple[int, int]:
         if ch in ("├", "┼", "╠", "╬"):
             h_count += 1
     return (v_count + 1, h_count + 1)
+
+
+def _grid_cell_sizes(grid: list[list[str]], r: Rect) -> tuple[list[int], list[int]]:
+    """Compute col_widths and row_heights from junction positions (impr. #6).
+
+    Scans the top border for vertical-junction chars (┬╦┼╬) → column
+    boundary positions; the left border for horizontal-junction chars
+    (├╠┼╬) → row boundary positions. Returns (col_widths, row_heights)
+    as lists of ints (each ≥1, summing to inner_w/inner_h), or empty
+    lists when no interior partitions exist.
+    """
+    left_x = r.x
+    right_x = r.x + r.width - 1
+    top_y = r.y
+    bottom_y = r.y + r.height - 1
+    inner_w = r.width - 2
+    inner_h = r.height - 2
+
+    col_x: list[int] = []
+    for x in range(left_x + 1, right_x):
+        ch = grid[top_y][x]
+        if ch in ("┬", "┼", "╦", "╬"):
+            col_x.append(x - (left_x + 1))
+    col_x = sorted(set(col_x))
+    col_widths: list[int] = []
+    if col_x:
+        prev_b = 0
+        for bx in col_x:
+            w = bx - prev_b
+            if w >= 1:
+                col_widths.append(w)
+            prev_b = bx
+        last_w = inner_w - prev_b
+        if last_w >= 1:
+            col_widths.append(last_w)
+
+    row_y: list[int] = []
+    for y in range(top_y + 1, bottom_y):
+        ch = grid[y][left_x]
+        if ch in ("├", "┼", "╠", "╬"):
+            row_y.append(y - (top_y + 1))
+    row_y = sorted(set(row_y))
+    row_heights: list[int] = []
+    if row_y:
+        prev_b = 0
+        for by in row_y:
+            h = by - prev_b
+            if h >= 1:
+                row_heights.append(h)
+            prev_b = by
+        last_h = inner_h - prev_b
+        if last_h >= 1:
+            row_heights.append(last_h)
+
+    return (col_widths, row_heights)
 
 
 # ── Attached junction detection (header/footer/sidebar) ──────────────
@@ -489,6 +549,88 @@ def _all_in(chars, allowed: frozenset) -> bool:
 
 # ── Step 6: Content extraction ───────────────────────────────────────
 
+def _infer_alignments(grid: list[list[str]], r: Rect,
+                       attached_cells: set[tuple[int, int]] | None = None) -> None:
+    """Detect text_align / vertical_align from content positioning (impr. #1).
+
+    Reads the interior of the rect and compares leading/trailing blank
+    space on each content line/row against the type defaults. Attached
+    children cells are masked as blank so junction/footprint rows don't
+    distort the vertical count. Only sets the meta key when the observed
+    alignment is unambiguous.
+    """
+    if r.block_type in ("grid", "hline", "vline"):
+        return
+    if r.attached:
+        return
+    if attached_cells is None:
+        attached_cells = set()
+
+    inner_x0 = r.x + 1
+    inner_x1 = r.x + r.width - 1
+    inner_y0 = r.y + 1
+    inner_y1 = r.y + r.height - 1
+    inner_w = inner_x1 - inner_x0
+    if inner_w < 2 or inner_y0 >= inner_y1:
+        return
+
+    rows: list[str] = []
+    for y in range(inner_y0, inner_y1):
+        chars = []
+        for x in range(inner_x0, inner_x1):
+            if (x, y) in attached_cells:
+                chars.append(" ")
+            else:
+                chars.append(grid[y][x])
+        rows.append("".join(chars))
+
+    # Filter to rows that actually carry content (not junction artifacts)
+    content_rows = [row for row in rows if row.strip()]
+
+    # ── text_align: per-line lead/trail space asymmetry ──
+    if content_rows and r.block_type != "divider":
+        align_votes: dict[str, int] = {"left": 0, "center": 0, "right": 0}
+        for row in content_rows:
+            last_char = len(row) - 1 - next((i for i, c in enumerate(reversed(row)) if c != " "), -1)
+            first_char = next((i for i, c in enumerate(row) if c != " "), 0)
+            lead = first_char
+            trail = inner_w - 1 - last_char
+            if lead < 2 and trail >= 2:
+                align_votes["left"] += 1
+            elif trail < 2 and lead >= 2:
+                align_votes["right"] += 1
+            elif abs(lead - trail) <= 1:
+                align_votes["center"] += 1
+            else:
+                align_votes["left"] += 1
+        dominant = max(align_votes, key=align_votes.get)
+        if align_votes[dominant] >= len(content_rows) // 2 + (1 if len(content_rows) % 2 else 0):
+            r.meta["text_align"] = dominant
+
+    # ── vertical_align: leading vs trailing blank rows ──
+    if rows:
+        blank_top = 0
+        for row in rows:
+            if row.strip():
+                break
+            blank_top += 1
+        blank_bottom = 0
+        for row in reversed(rows):
+            if row.strip():
+                break
+            blank_bottom += 1
+        content_h = len(rows) - blank_top - blank_bottom
+        if content_h > 0:
+            if blank_top <= 1 and blank_bottom >= 2:
+                r.meta["vertical_align"] = "top"
+            elif blank_bottom <= 1 and blank_top >= 2:
+                r.meta["vertical_align"] = "bottom"
+            elif abs(blank_top - blank_bottom) <= 1:
+                r.meta["vertical_align"] = "middle"
+            else:
+                r.meta["vertical_align"] = "top"
+
+
 def _extract_content(grid: list[list[str]], rects: list[Rect]) -> None:
     """Extract text content from the interior of each rect."""
     # Build set of cells belonging to attached children (exclude from parent)
@@ -568,9 +710,41 @@ def _extract_content(grid: list[list[str]], rects: list[Rect]) -> None:
                            for c in l.strip())
             ) if content else ""
         r.content = content
+        _infer_alignments(grid, r, attached_cells)
 
 
-# ── Lines, buttons, dividers and text (non-rectangular elements) ─────
+_HLINE_START_ARROW = {"◀": "arrow", "◁": "arrow-open", "◆": "diamond",
+                      "◇": "diamond-open", "●": "circle", "○": "circle-open"}
+_HLINE_END_ARROW = {"▶": "arrow", "▷": "arrow-open", "◆": "diamond",
+                    "◇": "diamond-open", "●": "circle", "○": "circle-open"}
+_VLINE_START_ARROW = {"▲": "arrow", "△": "arrow-open", "◆": "diamond",
+                      "◇": "diamond-open", "●": "circle", "○": "circle-open"}
+_VLINE_END_ARROW = {"▼": "arrow", "▽": "arrow-open", "◆": "diamond",
+                    "◇": "diamond-open", "●": "circle", "○": "circle-open"}
+
+
+def _arrow_meta_for_hline(grid, y: int, x0: int, x1: int) -> dict:
+    """Detect arrow glyphs at the ends of an hline segment (impr. #7)."""
+    meta: dict = {}
+    start_ch = grid[y][x0]
+    end_ch = grid[y][x1]
+    if start_ch in _HLINE_START_ARROW:
+        meta["arrow_start"] = _HLINE_START_ARROW[start_ch]
+    if end_ch in _HLINE_END_ARROW:
+        meta["arrow_end"] = _HLINE_END_ARROW[end_ch]
+    return meta
+
+
+def _arrow_meta_for_vline(grid, x: int, y0: int, y1: int) -> dict:
+    """Detect arrow glyphs at the ends of a vline segment (impr. #7)."""
+    meta: dict = {}
+    start_ch = grid[y0][x]
+    end_ch = grid[y1][x]
+    if start_ch in _VLINE_START_ARROW:
+        meta["arrow_start"] = _VLINE_START_ARROW[start_ch]
+    if end_ch in _VLINE_END_ARROW:
+        meta["arrow_end"] = _VLINE_END_ARROW[end_ch]
+    return meta
 
 def _detect_lines_and_texts(
     grid: list[list[str]], rects: list[Rect]
@@ -615,20 +789,22 @@ def _detect_lines_and_texts(
     for y in range(h):
         x = 0
         while x < w:
-            if (x, y) in covered or grid[y][x] not in H_CHARS:
+            if (x, y) in covered or (grid[y][x] not in H_CHARS
+                                     and grid[y][x] not in _HLINE_START_ARROW
+                                     and grid[y][x] not in _HLINE_END_ARROW):
                 x += 1
                 continue
             start_x = x
             # Collect the full "line segment": h-chars possibly interrupted
-            # by short text (non-space, non-border chars)
+            # by short text (non-space, non-border chars). Arrow glyphs at
+            # the ends are part of the line (impr. #7).
             has_text = False
             text_parts: list[str] = []
             while x < w and (x, y) not in covered:
                 ch = grid[y][x]
-                if ch in H_CHARS:
+                if ch in H_CHARS or ch in _HLINE_START_ARROW or ch in _HLINE_END_ARROW:
                     x += 1
                 elif ch != " " and x - start_x >= 2:
-                    # Text segment inside the line → divider
                     has_text = True
                     text_parts.append(ch)
                     x += 1
@@ -637,16 +813,19 @@ def _detect_lines_and_texts(
             seg_len = x - start_x
             if seg_len >= 2:
                 style = _dominant_h_style(grid, y, start_x, x - 1)
+                arrow_meta = _arrow_meta_for_hline(grid, y, start_x, x - 1)
                 if has_text:
                     new_rects.append(Rect(
                         x=start_x, y=y, width=seg_len, height=1,
                         border_style=style, block_type="divider",
                         content="".join(text_parts),
+                        meta=dict(arrow_meta),
                     ))
                 else:
                     new_rects.append(Rect(
                         x=start_x, y=y, width=seg_len, height=1,
                         border_style=style, block_type="hline",
+                        meta=dict(arrow_meta),
                     ))
                 for cx in range(start_x, x):
                     covered.add((cx, y))
@@ -655,18 +834,22 @@ def _detect_lines_and_texts(
     for x in range(w):
         y = 0
         while y < h:
-            if (x, y) in covered or grid[y][x] not in V_CHARS:
+            if (x, y) in covered or (grid[y][x] not in V_CHARS
+                                     and grid[y][x] not in _VLINE_START_ARROW
+                                     and grid[y][x] not in _VLINE_END_ARROW):
                 y += 1
                 continue
             start_y = y
-            while y < h and grid[y][x] in V_CHARS and (x, y) not in covered:
+            while y < h and (grid[y][x] in V_CHARS or grid[y][x] in _VLINE_START_ARROW or grid[y][x] in _VLINE_END_ARROW) and (x, y) not in covered:
                 y += 1
             line_len = y - start_y
             if line_len >= 2:
+                v_arrow_meta = _arrow_meta_for_vline(grid, x, start_y, y - 1)
                 new_rects.append(Rect(
                     x=x, y=start_y, width=1, height=line_len,
                     border_style=_dominant_v_style(grid, x, start_y, y - 1),
                     block_type="vline",
+                    meta=dict(v_arrow_meta),
                 ))
                 for cy in range(start_y, y):
                     covered.add((x, cy))

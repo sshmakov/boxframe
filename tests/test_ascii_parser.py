@@ -470,3 +470,78 @@ class TestAttached:
         re_rendered = _render_blocks(parsed, 24, 12)
         # Sidebar line structure preserved
         assert "┬" in re_rendered and "┴" in re_rendered
+
+
+# ── Improvement #1: text_align / vertical_align inference ─────────────
+
+class TestAlignInference:
+    def test_centered_content_sets_text_align_center(self):
+        art = "┌──────────┐\n│  hello   │\n└──────────┘"
+        _, _, parsed = parse_ascii(art)
+        assert parsed[0]["meta"].get("text_align") == "center"
+
+    def test_left_content_sets_text_align_left(self):
+        art = "┌──────────┐\n│hello     │\n└──────────┘"
+        _, _, parsed = parse_ascii(art)
+        assert parsed[0]["meta"].get("text_align") == "left"
+
+    def test_right_content_sets_text_align_right(self):
+        art = "┌──────────┐\n│     world│\n└──────────┘"
+        _, _, parsed = parse_ascii(art)
+        assert parsed[0]["meta"].get("text_align") == "right"
+
+    def test_vertical_align_middle(self):
+        art = "┌──────────┐\n│          │\n│  hi      │\n│          │\n└──────────┘"
+        _, _, parsed = parse_ascii(art)
+        assert parsed[0]["meta"].get("vertical_align") == "middle"
+
+    def test_roundtrip_preserves_align_meta(self):
+        blocks = [
+            {"id": "a", "block_type": "box", "x": 0, "y": 0, "width": 12,
+             "height": 3, "content": "hi", "border_style": "solid",
+             "meta": {"text_align": "center"}},
+        ]
+        art = _render_blocks(blocks, 14, 5)
+        _, _, parsed = parse_ascii(art)
+        re_rendered = _render_blocks(parsed, 14, 5)
+        assert re_rendered == art
+
+
+# ── Improvement #6: grid col_widths / row_heights from junctions ──────
+
+class TestGridCellSizes:
+    def test_col_widths_extracted(self):
+        art = "┌───┬──┬───┐\n│   │  │   │\n│   │  │   │\n├───┼──┼───┤\n│   │  │   │\n│   │  │   │\n└───┴──┴───┘"
+        _, _, parsed = parse_ascii(art)
+        grid = next(b for b in parsed if b["block_type"] == "grid")
+        # Junction positions → boundary-based widths summing to inner_w (10)
+        assert grid["meta"].get("col_widths") == [3, 3, 4]
+        assert grid["meta"].get("row_heights") == [2, 3]
+        re_rendered = _render_blocks(parsed, 14, 8)
+        assert re_rendered == art
+
+
+# ── Improvement #7: arrow glyph detection on hline/vline ──────────────
+
+class TestArrowDetection:
+    def test_hline_arrows(self):
+        art = "\n\n◀──────▶\n\n"
+        _, _, parsed = parse_ascii(art)
+        hl = next(b for b in parsed if b["block_type"] == "hline")
+        assert hl["meta"].get("arrow_start") == "arrow"
+        assert hl["meta"].get("arrow_end") == "arrow"
+
+    def test_vline_arrows(self):
+        art = "  ▲\n  │\n  │\n  ▼\n"
+        _, _, parsed = parse_ascii(art)
+        vl = next(b for b in parsed if b["block_type"] == "vline")
+        assert vl["meta"].get("arrow_start") == "arrow"
+        assert vl["meta"].get("arrow_end") == "arrow"
+
+    def test_hline_no_arrows_when_plain(self):
+        art = "\n\n──────────\n\n"
+        _, _, parsed = parse_ascii(art)
+        hl = next(b for b in parsed if b["block_type"] == "hline")
+        assert "arrow_start" not in hl["meta"]
+        assert "arrow_end" not in hl["meta"]
+

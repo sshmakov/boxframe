@@ -275,7 +275,10 @@
             if (hasGridPartitions(grid, r)) {
                 r.blockType = "grid";
                 var dims = gridDims(grid, r);
+                var sizes = gridCellSizes(grid, r);
                 r.meta = { cols: dims[0], rows: dims[1] };
+                if (sizes[0].length > 0 && sizes[0].length === dims[0]) r.meta.col_widths = sizes[0];
+                if (sizes[1].length > 0 && sizes[1].length === dims[1]) r.meta.row_heights = sizes[1];
             } else if (isButtonByCentering(grid, r)) {
                 r.blockType = "button";
             }
@@ -354,6 +357,50 @@
                 hCount++;
         }
         return [vCount + 1, hCount + 1];
+    }
+
+    // (impr. #6) col_widths / row_heights from junction positions
+    function gridCellSizes(grid, r) {
+        var leftX = r.x, rightX = r.x + r.width - 1;
+        var topY = r.y, bottomY = r.y + r.height - 1;
+        var innerW = r.width - 2, innerH = r.height - 2;
+        var colX = [];
+        for (var x = leftX + 1; x < rightX; x++) {
+            var chT = grid[topY][x];
+            if (chT === "\u252C" || chT === "\u253C" || chT === "\u2566" || chT === "\u256C")
+                colX.push(x - (leftX + 1));
+        }
+        colX = Array.from(new Set(colX)).sort(function (a, b) { return a - b; });
+        var colWidths = [];
+        if (colX.length > 0) {
+            var prevB = 0;
+            for (var ci = 0; ci < colX.length; ci++) {
+                var w = colX[ci] - prevB;
+                if (w >= 1) colWidths.push(w);
+                prevB = colX[ci];
+            }
+            var lastW = innerW - prevB;
+            if (lastW >= 1) colWidths.push(lastW);
+        }
+        var rowY = [];
+        for (var y = topY + 1; y < bottomY; y++) {
+            var chL = grid[y][leftX];
+            if (chL === "\u251C" || chL === "\u253C" || chL === "\u2560" || chL === "\u256C")
+                rowY.push(y - (topY + 1));
+        }
+        rowY = Array.from(new Set(rowY)).sort(function (a, b) { return a - b; });
+        var rowHeights = [];
+        if (rowY.length > 0) {
+            var prevR = 0;
+            for (var ri = 0; ri < rowY.length; ri++) {
+                var h = rowY[ri] - prevR;
+                if (h >= 1) rowHeights.push(h);
+                prevR = rowY[ri];
+            }
+            var lastH = innerH - prevR;
+            if (lastH >= 1) rowHeights.push(lastH);
+        }
+        return [colWidths, rowHeights];
     }
 
     // ── Attached junction detection (header/footer/sidebar) ──────────────
@@ -440,7 +487,57 @@
         return rects.concat(newChildren);
     }
 
-    // ── Step 6: Content extraction ───────────────────────────────────────
+    // ── Step 6: Content extraction (impr. #1 align inferral) ────────────
+
+    function inferAlignments(grid, r, attachedCells) {
+        if (r.blockType === "grid" || r.blockType === "hline" || r.blockType === "vline") return;
+        if (r.attached) return;
+        if (!attachedCells) attachedCells = new Set();
+        var innerX0 = r.x + 1, innerX1 = r.x + r.width - 1;
+        var innerY0 = r.y + 1, innerY1 = r.y + r.height - 1;
+        var innerW = innerX1 - innerX0;
+        if (innerW < 2 || innerY0 >= innerY1) return;
+        var rows = [];
+        for (var y = innerY0; y < innerY1; y++) {
+            var chars = [];
+            for (var x = innerX0; x < innerX1; x++) {
+                if (attachedCells.has(x + "," + y)) chars.push(" ");
+                else chars.push(grid[y][x]);
+            }
+            rows.push(chars.join(""));
+        }
+        var contentRows = rows.filter(function (row) { return row.trim() !== ""; });
+        if (contentRows.length > 0 && r.blockType !== "divider") {
+            var votes = { left: 0, center: 0, right: 0 };
+            for (var i = 0; i < contentRows.length; i++) {
+                var row = contentRows[i], firstChar = 0, lastChar = -1;
+                for (var c = 0; c < row.length; c++) if (row[c] !== " ") { firstChar = c; break; }
+                for (var c2 = row.length - 1; c2 >= 0; c2--) if (row[c2] !== " ") { lastChar = c2; break; }
+                var lead = firstChar, trail = innerW - 1 - lastChar;
+                if (lead < 2 && trail >= 2) votes.left += 1;
+                else if (trail < 2 && lead >= 2) votes.right += 1;
+                else if (Math.abs(lead - trail) <= 1) votes.center += 1;
+                else votes.left += 1;
+            }
+            var dominant = "left", best = -1;
+            for (var k in votes) if (votes[k] > best) { best = votes[k]; dominant = k; }
+            var threshold = Math.floor(contentRows.length / 2) + (contentRows.length % 2 ? 1 : 0);
+            if (votes[dominant] >= threshold) r.meta.text_align = dominant;
+        }
+        if (rows.length > 0) {
+            var blankTop = 0;
+            for (var i2 = 0; i2 < rows.length; i2++) { if (rows[i2].trim() !== "") break; blankTop++; }
+            var blankBottom = 0;
+            for (var i3 = rows.length - 1; i3 >= 0; i3--) { if (rows[i3].trim() !== "") break; blankBottom++; }
+            var contentH = rows.length - blankTop - blankBottom;
+            if (contentH > 0) {
+                if (blankTop <= 1 && blankBottom >= 2) r.meta.vertical_align = "top";
+                else if (blankBottom <= 1 && blankTop >= 2) r.meta.vertical_align = "bottom";
+                else if (Math.abs(blankTop - blankBottom) <= 1) r.meta.vertical_align = "middle";
+                else r.meta.vertical_align = "top";
+            }
+        }
+    }
 
     function extractContent(grid, rects) {
         // Build set of cells belonging to attached children (exclude from parent)
@@ -531,7 +628,30 @@
             }
 
             r.content = content;
+            inferAlignments(grid, r, attachedCells);
         }
+    }
+
+    // (impr. #7) arrow glyph maps for hline/vline end detection
+    var HLINE_START_ARROW = { "\u25C0": "arrow", "\u25C1": "arrow-open", "\u25C6": "diamond", "\u25C7": "diamond-open", "\u25CF": "circle", "\u25CB": "circle-open" };
+    var HLINE_END_ARROW = { "\u25B6": "arrow", "\u25B7": "arrow-open", "\u25C6": "diamond", "\u25C7": "diamond-open", "\u25CF": "circle", "\u25CB": "circle-open" };
+    var VLINE_START_ARROW = { "\u25B2": "arrow", "\u25B3": "arrow-open", "\u25C6": "diamond", "\u25C7": "diamond-open", "\u25CF": "circle", "\u25CB": "circle-open" };
+    var VLINE_END_ARROW = { "\u25BC": "arrow", "\u25BD": "arrow-open", "\u25C6": "diamond", "\u25C7": "diamond-open", "\u25CF": "circle", "\u25CB": "circle-open" };
+
+    function arrowMetaForHline(grid, y, x0, x1) {
+        var meta = {};
+        var s = grid[y][x0], e = grid[y][x1];
+        if (HLINE_START_ARROW.hasOwnProperty(s)) meta.arrow_start = HLINE_START_ARROW[s];
+        if (HLINE_END_ARROW.hasOwnProperty(e)) meta.arrow_end = HLINE_END_ARROW[e];
+        return meta;
+    }
+
+    function arrowMetaForVline(grid, x, y0, y1) {
+        var meta = {};
+        var s = grid[y0][x], e = grid[y1][x];
+        if (VLINE_START_ARROW.hasOwnProperty(s)) meta.arrow_start = VLINE_START_ARROW[s];
+        if (VLINE_END_ARROW.hasOwnProperty(e)) meta.arrow_end = VLINE_END_ARROW[e];
+        return meta;
     }
 
     // ── Step 7: Lines, buttons, dividers and text ────────────────────────
@@ -581,13 +701,14 @@
         for (var y = 0; y < h; y++) {
             var x = 0;
             while (x < w) {
-                if (covered.has(x + "," + y) || !H_CHARS.has(grid[y][x])) { x++; continue; }
+                if (covered.has(x + "," + y)
+                    || (!H_CHARS.has(grid[y][x]) && !HLINE_START_ARROW.hasOwnProperty(grid[y][x]) && !HLINE_END_ARROW.hasOwnProperty(grid[y][x]))) { x++; continue; }
                 var startX = x;
                 var hasText = false;
                 var textParts = [];
                 while (x < w && !covered.has(x + "," + y)) {
                     var ch = grid[y][x];
-                    if (H_CHARS.has(ch)) {
+                    if (H_CHARS.has(ch) || HLINE_START_ARROW.hasOwnProperty(ch) || HLINE_END_ARROW.hasOwnProperty(ch)) {
                         x++;
                     } else if (ch !== " " && x - startX >= 2) {
                         hasText = true;
@@ -600,16 +721,19 @@
                 var segLen = x - startX;
                 if (segLen >= 2) {
                     var style = dominantHStyle(grid, y, startX, x - 1);
+                    var hArrow = arrowMetaForHline(grid, y, startX, x - 1);
                     if (hasText) {
                         newRects.push(makeRect(startX, y, segLen, 1, {
                             borderStyle: style,
                             blockType: "divider",
-                            content: textParts.join("")
+                            content: textParts.join(""),
+                            meta: hArrow
                         }));
                     } else {
                         newRects.push(makeRect(startX, y, segLen, 1, {
                             borderStyle: style,
-                            blockType: "hline"
+                            blockType: "hline",
+                            meta: hArrow
                         }));
                     }
                     for (var cx = startX; cx < x; cx++) covered.add(cx + "," + y);
@@ -621,14 +745,17 @@
         for (var x = 0; x < w; x++) {
             var y = 0;
             while (y < h) {
-                if (covered.has(x + "," + y) || !V_CHARS.has(grid[y][x])) { y++; continue; }
+                if (covered.has(x + "," + y)
+                    || (!V_CHARS.has(grid[y][x]) && !VLINE_START_ARROW.hasOwnProperty(grid[y][x]) && !VLINE_END_ARROW.hasOwnProperty(grid[y][x]))) { y++; continue; }
                 var startY = y;
-                while (y < h && V_CHARS.has(grid[y][x]) && !covered.has(x + "," + y)) y++;
+                while (y < h && (V_CHARS.has(grid[y][x]) || VLINE_START_ARROW.hasOwnProperty(grid[y][x]) || VLINE_END_ARROW.hasOwnProperty(grid[y][x])) && !covered.has(x + "," + y)) y++;
                 var lineLen = y - startY;
                 if (lineLen >= 2) {
+                    var vArrow = arrowMetaForVline(grid, x, startY, y - 1);
                     newRects.push(makeRect(x, startY, 1, lineLen, {
                         borderStyle: dominantVStyle(grid, x, startY, y - 1),
-                        blockType: "vline"
+                        blockType: "vline",
+                        meta: vArrow
                     }));
                     for (var cy = startY; cy < y; cy++) covered.add(x + "," + cy);
                 }
