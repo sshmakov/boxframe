@@ -51,7 +51,8 @@ boxframe/
 │   │   ├── test_editor.py      # Загрузка страниц editor/project/index + static
 │   │   ├── test_projects.py    # New Project / New Layout кнопки + форма
 │   │   ├── test_drag_drop.py   # Drag-and-drop палитра→холст, перемещение блоков
-│   │   └── test_mobile.py      # Мобильный smoke (iPhone 13/Pixel 7, portrait+landscape)
+│   │   ├── test_mobile.py      # Мобильный smoke (iPhone 13/Pixel 7, portrait+landscape)
+│   │   └── test_touch.py       # Touch-ввод (Этап 1, issue #4): выбор/drag/resize/long-press/placement
 │   ├── js/test_renderer.js     # Тесты JS-рендерера (node:test)
 │   ├── js/test_store.js        # Тесты JS-хранилищ (node:test)
 │   ├── js/test_history.js      # Тесты undo/redo-истории (node:test)
