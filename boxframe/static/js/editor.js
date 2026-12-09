@@ -3304,8 +3304,8 @@ function editorApp() {
 
         // ── Import ASCII (paste pseudographics → blocks) ─────────
         async doImportAscii() {
-            const ascii = this.asciiInput.trim();
-            if (!ascii) return;
+            if (!this.asciiInput.trim()) return;
+            const ascii = this.asciiInput;
             if (this.layoutId) {
                 try {
                     const resp = await fetch(`/api/layouts/${this.layoutId}/import-ascii`, {
