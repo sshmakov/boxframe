@@ -307,3 +307,179 @@ def test_number_property_inputs_have_inputmode():
     assert num_input, "no number input found in properties.js"
     assert "inputmode=\"numeric\"" in num_input.group(0), \
         "number input must set inputmode=\"numeric\""
+
+
+# ── Mobile layout (Этап 2 — issue #5) ─────────────────────────────────
+# These lock in the small-screen layout guarantees stage 2 adds, without a
+# browser. Behavioural coverage lives in tests/e2e/test_mobile_layout.py.
+
+# The mobile block is the combined media query (a landscape phone is wider
+# than sm, so the phone layout is keyed on both conditions).
+MOBILE_COND = r"\(max-width:\s*767px\),\s*\(max-width:\s*1023px\)\s*and\s*\(orientation:\s*landscape\)"
+
+
+def _mobile_media_body() -> str:
+    """The body of the combined mobile-layout ``@media`` block."""
+    return _media_bodies(EDITOR_CSS, MOBILE_COND)
+
+
+def test_mobile_layout_block_exists():
+    """The phone layout lives in one combined media block (sm portrait +
+    landscape up to a small tablet), not ad-hoc widths."""
+    assert _mobile_media_body(), \
+        "no combined `@media (max-width: 767px), (max-width: 1023px) and " \
+        "(orientation: landscape)` block in editor.css"
+
+
+def test_sidebar_is_a_bottom_sheet_on_mobile():
+    """The sidebar becomes a fixed bottom sheet (overlay), not a column
+    that eats the canvas, and its height is capped so the canvas keeps at
+    least 60% of the viewport."""
+    body = _mobile_media_body()
+    sheet = re.search(r"\.editor-sidebar\s*\{([^}]*)\}", body)
+    assert sheet, "no .editor-sidebar rule inside the mobile media block"
+    rules = sheet.group(1)
+    assert re.search(r"position:\s*fixed;", rules), \
+        "the mobile sidebar must be an overlay (position: fixed)"
+    assert re.search(r"bottom:\s*calc\(", rules), \
+        "the mobile sidebar must sit at the bottom edge (above the keyboard)"
+    assert re.search(r"max-height:\s*min\(\s*(\d+)dvh", rules), \
+        "the mobile sidebar height must be capped in dvh"
+
+
+def test_properties_panel_is_a_bottom_sheet_on_mobile():
+    """The floating properties panel becomes a full-width bottom sheet on
+    a phone: fixed, left/right 0, width auto, height capped in dvh."""
+    body = _mobile_media_body()
+    panel = re.search(r"\.block-props\s*\{([^}]*)\}", body)
+    assert panel, "no .block-props rule inside the mobile media block"
+    rules = panel.group(1)
+    assert re.search(r"position:\s*fixed;", rules), \
+        "the mobile properties panel must be a bottom sheet (position: fixed)"
+    assert re.search(r"left:\s*0;", rules) and re.search(r"right:\s*0;", rules), \
+        "the mobile properties sheet must span the full width"
+    assert re.search(r"width:\s*auto;", rules), \
+        "the JS panel width (264px) must not apply on a phone"
+    m = re.search(r"max-height:\s*min\(\s*(\d+)dvh", rules)
+    assert m, "the mobile properties sheet height must be capped in dvh"
+    # 60% of the viewport must stay visible for the canvas: the sheet plus
+    # the header cannot exceed 40dvh, so the cap must be ≤ 30dvh.
+    assert int(m.group(1)) <= 30, \
+        f"the properties sheet cap ({m.group(1)}dvh) leaves less than 60% of " \
+        "the viewport for the canvas"
+
+
+def test_properties_panel_body_no_fixed_400px():
+    """The panel body's fixed 400px max-height is lifted on a phone (it
+    exceeded the visible canvas area in a phone landscape)."""
+    body = _mobile_media_body()
+    m = re.search(r"\.block-props__body\s*\{([^}]*)\}", body)
+    assert m, "no .block-props__body override inside the mobile media block"
+    assert re.search(r"max-height:\s*none;", m.group(1)), \
+        "the mobile panel body must scroll inside the sheet, not cap at 400px"
+
+
+def test_modal_is_fullscreen_single_column_on_mobile():
+    """The all-properties modal becomes full-screen and one-column on a
+    phone, and its overlay starts catching taps (tap-to-close)."""
+    body = _mobile_media_body()
+    dialog = re.search(r"\.props-modal__dialog\s*\{([^}]*)\}", body)
+    assert dialog, "no .props-modal__dialog rule inside the mobile media block"
+    rules = dialog.group(1)
+    assert re.search(r"width:\s*100%;", rules), \
+        "the modal dialog must be full-width on a phone"
+    assert re.search(r"max-width:\s*100vw;", rules), \
+        "the modal dialog must not keep the desktop 440px/max-width cap"
+    section = re.search(r"\.props-section__body\s*\{([^}]*)\}", body)
+    assert section and re.search(r"grid-template-columns:\s*1fr;", section.group(1)), \
+        "the modal sections must collapse to one column on a phone"
+    overlay = re.search(r"\.props-modal__overlay\s*\{([^}]*)\}", body)
+    assert overlay and re.search(r"pointer-events:\s*auto;", overlay.group(1)), \
+        "the modal overlay must catch taps on a phone (tap-to-close)"
+
+
+def test_modal_overlay_stays_click_through_on_desktop():
+    """The desktop behaviour is unchanged: the overlay keeps letting the
+    canvas through (live property tuning under the dimming)."""
+    base = re.sub(r"@media[^{]+\{.*?\n\}", "", EDITOR_CSS, flags=re.DOTALL)
+    modal = re.search(r"\.props-modal\s*\{([^}]*)\}", base)
+    assert modal and re.search(r"pointer-events:\s*none;", modal.group(1)), \
+        "the desktop modal container must stay pointer-transparent"
+
+
+def test_compact_header_icons_on_mobile():
+    """Text button labels swap for icons on a phone (the accessible name
+    comes from aria-label, asserted on the markup below)."""
+    body = _mobile_media_body()
+    assert re.search(r"\.btn-icon\s*\{\s*display:\s*inline;", body), \
+        "the icon twin must be shown on small screens"
+    assert re.search(r"\.btn-label\s*\{\s*display:\s*none;", body), \
+        "the text label must be hidden on small screens"
+    # the base flow keeps the opposite (desktop look unchanged)
+    base = re.sub(r"@media[^{]+\{.*?\n\}", "", EDITOR_CSS, flags=re.DOTALL)
+    assert re.search(r"\.btn-icon\s*\{\s*display:\s*none;", base), \
+        "the icon twin must stay hidden on desktop"
+
+
+def test_mobile_tabs_are_touch_targets():
+    """The bottom-sheet tab strip buttons reach the 44px touch target."""
+    sm = _media_bodies(EDITOR_CSS, r"\(max-width:\s*767px\)")
+    assert re.search(r"\.mobile-tab[^{]*\{[^}]*min-height:\s*44px;", sm), \
+        ".mobile-tab lacks min-height: 44px under @media (max-width: 767px)"
+    coarse = _media_bodies(EDITOR_CSS, r"\(hover:\s*none\),\s*\(pointer:\s*coarse\)")
+    assert re.search(r"\.mobile-tab", coarse), \
+        ".mobile-tab is not covered by the coarse-pointer 44px rule"
+
+
+def test_keyboard_inset_variable_used():
+    """The fixed sheets reserve room for the on-screen keyboard through
+    the --kb-inset custom property (set by editor.js from visualViewport)."""
+    body = _mobile_media_body()
+    assert "--kb-inset" in body, \
+        "the mobile sheets must offset by var(--kb-inset) (keyboard room)"
+    editor_js = (STATIC / "js" / "editor.js").read_text(encoding="utf-8")
+    assert "visualViewport" in editor_js, \
+        "editor.js must watch visualViewport for the keyboard height"
+    assert "--kb-inset" in editor_js, \
+        "editor.js must publish the keyboard inset as --kb-inset"
+
+
+def test_editor_markup_has_mobile_sheets_and_labels():
+    """Both entry templates carry the tab strip, the icon/label twins and
+    the aria-labels that make the icon-only header accessible."""
+    for path in (TEMPLATES / "pages" / "editor.html",
+                 STATIC / "editor" / "index.html"):
+        html = path.read_text(encoding="utf-8")
+        assert 'class="mobile-tabs"' in html, f"{path.name}: no mobile tab strip"
+        for tab in ("mobile-tab--palette", "mobile-tab--elements",
+                    "mobile-tab--props"):
+            assert tab in html, f"{path.name}: missing the {tab} tab"
+        for cls in ("btn-icon", "btn-label"):
+            assert cls in html, f"{path.name}: missing the .{cls} twin"
+        # the icon-only header keeps an accessible name
+        for label in ('aria-label="Import"', 'aria-label="Export"',
+                      'aria-label="Copy layout as text"',
+                      'aria-label="Clear layout"'):
+            assert label in html, f"{path.name}: missing {label}"
+        # the sheet classes drive the CSS (the root element is reactive)
+        assert ':class="sheetClasses"' in html, \
+            f"{path.name}: the editor root is not bound to sheetClasses"
+        # the modal overlay closes the modal on a phone
+        assert '@click="closePropsModal()"' in html, \
+            f"{path.name}: the modal overlay is not tap-to-close"
+
+
+def test_templates_markup_stays_in_sync():
+    """The two editor entry points must keep the same body markup (the
+    shared editor.js/properties.js contract): the sidebar, canvas, panel
+    and modal blocks are byte-identical."""
+    web = (TEMPLATES / "pages" / "editor.html").read_text(encoding="utf-8")
+    static = (STATIC / "editor" / "index.html").read_text(encoding="utf-8")
+
+    def body_of(html: str) -> str:
+        start = html.index('<div class="editor-body">')
+        end = html.index('<!-- All-properties modal')
+        return html[start:end]
+
+    assert body_of(web) == body_of(static), \
+        "the editor-body markup diverged between editor.html and index.html"

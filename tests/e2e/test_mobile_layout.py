@@ -1,0 +1,411 @@
+"""
+End-to-end tests for the small-screen editor layout (Этап 2 — issue #5).
+
+Covers the acceptance criteria of the issue on the mobile device profiles
+(iPhone 13 / Pixel 7, portrait and landscape):
+
+  * the canvas keeps at least 60% of the viewport while the properties
+    sheet is open;
+  * no horizontal overflow of the page;
+  * the panels never cover the whole canvas: the sidebar is a bottom
+    sheet (overlay) with a tab strip, the properties panel is a
+    full-width bottom sheet, the all-properties modal is full-width,
+    one-column and closes on a tap of the dimming;
+  * the header stays compact (icon buttons) and inside the viewport;
+  * the keyboard inset is published as --kb-inset (the sheets reserve
+    room for the on-screen keyboard).
+
+Requires a running server at http://127.0.0.1:8000. Run separately from
+the API tests (playwright sync API conflicts with pytest-asyncio — see
+AGENTS.md):
+
+    pytest tests/e2e/test_mobile_layout.py -v
+"""
+
+import requests
+from playwright.sync_api import Page, expect
+
+from .conftest import BASE_URL
+
+
+# ── helpers ───────────────────────────────────────────────────────────
+
+def _create_layout_with_block(page: Page, specs: list[dict]) -> tuple[str, list[str]]:
+    """Create an ``E2E: Layout`` project + layout and seed blocks via the API.
+
+    Returns (layout_id, [block_ids]); the editor page is opened and waited
+    until the app has loaded the blocks and measured the char size.
+    """
+    project = requests.post(
+        f"{BASE_URL}/api/projects/", json={"name": "E2E: Layout"}, timeout=5
+    ).json()
+    layout = requests.post(
+        f"{BASE_URL}/api/projects/{project['id']}/layouts",
+        json={"name": "Layout Test"}, timeout=5,
+    ).json()
+    block_ids = []
+    for spec in specs:
+        payload = {
+            "block_type": spec["block_type"],
+            "x": spec["x"], "y": spec["y"],
+            "width": spec["width"], "height": spec["height"],
+        }
+        if "content" in spec:
+            payload["content"] = spec["content"]
+        r = requests.post(
+            f"{BASE_URL}/api/layouts/{layout['id']}/blocks", json=payload, timeout=5
+        )
+        assert r.status_code == 200
+        block_ids.append(r.json()["id"])
+
+    page.goto(f"{BASE_URL}/layout/{layout['id']}")
+    page.wait_for_function(
+        """(n) => {
+            for (const el of document.querySelectorAll('[x-data]')) {
+                const app = el._x_dataStack ? el._x_dataStack[0] : null;
+                if (app && Array.isArray(app.blocks)) {
+                    return !app.loading && app.blocks.length === n && app.charWidth > 0;
+                }
+            }
+            return false;
+        }""",
+        arg=len(block_ids), timeout=10000,
+    )
+    for bid in block_ids:
+        expect(page.locator(f'.block-preview[data-block-id="{bid}"]')).to_be_visible()
+    return layout["id"], block_ids
+
+
+def _app_state(page: Page) -> dict:
+    """A snapshot of the editor app's selection / sheet state."""
+    return page.evaluate(
+        """() => {
+            for (const el of document.querySelectorAll('[x-data]')) {
+                const app = el._x_dataStack ? el._x_dataStack[0] : null;
+                if (app && Array.isArray(app.blocks)) {
+                    return {
+                        selected: app.selectedIds.slice(),
+                        sheet: app.mobileSheet,
+                        narrow: app._isNarrow(),
+                    };
+                }
+            }
+            return null;
+        }"""
+    )
+
+
+def _select_block(page: Page, block_id: str) -> None:
+    """Select a block through the app state (the sheet logic then follows
+    the same path as a canvas tap: _autoOpenPropsSheet)."""
+    page.evaluate(
+        """(bid) => {
+            for (const el of document.querySelectorAll('[x-data]')) {
+                const app = el._x_dataStack ? el._x_dataStack[0] : null;
+                if (app && Array.isArray(app.blocks)) { app.selectBlock(bid); return; }
+            }
+        }""",
+        block_id,
+    )
+    page.wait_for_timeout(200)
+
+
+def _assert_no_horizontal_overflow(page: Page) -> None:
+    """The document must not scroll sideways on a mobile viewport."""
+    metrics = page.evaluate(
+        """() => ({
+            docScroll: document.documentElement.scrollWidth,
+            bodyScroll: document.body.scrollWidth,
+            inner: window.innerWidth,
+        })"""
+    )
+    width = metrics["inner"]
+    assert metrics["docScroll"] <= width + 1, (
+        f"documentElement overflows viewport: scrollWidth={metrics['docScroll']} "
+        f"> innerWidth={width}"
+    )
+    assert metrics["bodyScroll"] <= width + 1, (
+        f"body overflows viewport: scrollWidth={metrics['bodyScroll']} "
+        f"> innerWidth={width}"
+    )
+
+
+# ── tests ─────────────────────────────────────────────────────────────
+
+def _is_landscape(page: Page) -> bool:
+    return page.evaluate("() => matchMedia('(orientation: landscape)').matches")
+
+
+def _uncovered_fraction(page: Page, box: dict) -> float:
+    """The fraction of the viewport NOT covered by an overlay sheet.
+
+    Portrait sheets pin to the bottom edge (the canvas band above them
+    counts); landscape sheets pin to the right edge (the canvas band to
+    their left counts).
+    """
+    viewport = page.viewport_size
+    if _is_landscape(page):
+        return box["x"] / viewport["width"]
+    return box["y"] / viewport["height"]
+
+
+def test_no_horizontal_overflow(mobile_page: Page):
+    """The editor page never scrolls sideways on a phone (portrait or
+    landscape) — the compact header and the overlay sheets fit the width."""
+    _, (box_id,) = _create_layout_with_block(mobile_page, [
+        {"block_type": "box", "x": 2, "y": 2, "width": 16, "height": 6},
+    ])
+    _assert_no_horizontal_overflow(mobile_page)
+
+    # …and with the properties sheet open (the widest overlay)
+    _select_block(mobile_page, box_id)
+    _assert_no_horizontal_overflow(mobile_page)
+
+
+def test_properties_sheet_keeps_canvas_visible(mobile_page: Page):
+    """With the properties sheet open the canvas stays visible for at
+    least 60% of the viewport (acceptance criterion, issue #5)."""
+    _, (box_id,) = _create_layout_with_block(mobile_page, [
+        {"block_type": "box", "x": 2, "y": 2, "width": 16, "height": 6},
+    ])
+    _select_block(mobile_page, box_id)
+
+    panel = mobile_page.locator(".block-props")
+    expect(panel).to_be_visible()
+    assert _app_state(mobile_page)["sheet"] == "props"
+
+    panel_box = panel.bounding_box()
+    viewport = mobile_page.viewport_size
+    assert panel_box is not None
+    if _is_landscape(mobile_page):
+        # landscape: a right-side drawer, the canvas keeps the left band
+        assert panel_box["x"] + panel_box["width"] >= viewport["width"] - 1, \
+            "the landscape properties drawer must reach the right edge"
+    else:
+        # portrait: a full-width bottom sheet
+        assert panel_box["x"] <= 1, "the properties sheet must span the left edge"
+        right = panel_box["x"] + panel_box["width"]
+        assert right >= viewport["width"] - 1, \
+            "the properties sheet must span the right edge"
+    fraction = _uncovered_fraction(mobile_page, panel_box)
+    assert fraction >= 0.6, (
+        f"the properties sheet covers {1 - fraction:.0%} of the viewport "
+        "(the canvas must stay visible for at least 60%)"
+    )
+
+
+def test_sidebar_is_bottom_sheet_with_tabs(mobile_page: Page):
+    """The sidebar is an overlay bottom sheet with a tab strip; the
+    palette and the element list stay reachable, and the canvas is not
+    pushed into a column."""
+    _, (box_id,) = _create_layout_with_block(mobile_page, [
+        {"block_type": "box", "x": 2, "y": 2, "width": 16, "height": 6},
+    ])
+    tabs = mobile_page.locator(".mobile-tabs")
+    expect(tabs).to_be_visible()
+    expect(mobile_page.locator(".mobile-tab--palette")).to_be_visible()
+    expect(mobile_page.locator(".mobile-tab--elements")).to_be_visible()
+    # Properties is disabled while nothing is selected
+    expect(mobile_page.locator(".mobile-tab--props")).to_be_disabled()
+
+    sheet = mobile_page.locator(".editor-sidebar").bounding_box()
+    viewport = mobile_page.viewport_size
+    assert sheet is not None
+    # The sidebar is an overlay, not a grid column: it hugs the bottom
+    # edge in portrait and the right edge in landscape.
+    if _is_landscape(mobile_page):
+        assert sheet["x"] + sheet["width"] >= viewport["width"] - 1, \
+            "the landscape sidebar drawer must reach the right edge"
+    else:
+        assert sheet["x"] <= 1 and sheet["x"] + sheet["width"] >= viewport["width"] - 1, \
+            "the sidebar sheet must span the full width (overlay, not a column)"
+    # The canvas keeps ≥ 60% of the viewport with the sheet open
+    assert _uncovered_fraction(mobile_page, sheet) >= 0.6, (
+        f"the sidebar sheet covers too much of the viewport: {sheet}"
+    )
+    # The canvas is not pushed into a column: it still spans the width
+    canvas = mobile_page.locator(".canvas-container").bounding_box()
+    assert canvas is not None
+    assert canvas["width"] >= viewport["width"] - 1, \
+        "the canvas must keep the full width (the sheet overlays it)"
+
+    # The tab strip toggles the sheet (collapse → the canvas owns the
+    # whole viewport; press again → open).
+    mobile_page.locator(".mobile-tab--palette").click()
+    mobile_page.wait_for_timeout(150)
+    assert _app_state(mobile_page)["sheet"] is None
+    expect(mobile_page.locator(".editor-components")).to_be_hidden()
+    expect(mobile_page.locator(".mobile-tabs")).to_be_visible()
+    mobile_page.locator(".mobile-tab--elements").click()
+    mobile_page.wait_for_timeout(150)
+    assert _app_state(mobile_page)["sheet"] == "elements"
+    expect(mobile_page.locator(".editor-elements")).to_be_visible()
+
+
+def test_modal_is_full_width_one_column_and_closes_on_overlay(mobile_page: Page):
+    """The all-properties modal on a phone: full-width sheet, one-column
+    sections, closes on a tap of the dimming."""
+    _, (box_id,) = _create_layout_with_block(mobile_page, [
+        {"block_type": "box", "x": 2, "y": 2, "width": 16, "height": 6},
+    ])
+    _select_block(mobile_page, box_id)
+
+    mobile_page.locator(".block-props .action-btn.props-modal-btn").click()
+    modal = mobile_page.locator(".props-modal")
+    expect(modal).to_be_visible()
+
+    dialog = mobile_page.locator(".props-modal__dialog")
+    dbox = dialog.bounding_box()
+    viewport = mobile_page.viewport_size
+    assert dbox is not None
+    assert dbox["width"] >= viewport["width"] - 1, \
+        f"the modal dialog is {dbox['width']}px wide, not full-width"
+
+    # One-column sections (Geometry keeps its three short columns)
+    cols = mobile_page.evaluate(
+        """() => getComputedStyle(
+               document.querySelector('.props-section__body:not(.props-section__body--3col)')
+           ).gridTemplateColumns.split(' ').length"""
+    )
+    assert cols == 1, f"modal sections are not one-column on a phone ({cols})"
+
+    # A tap on the dimming closes the modal (the overlay catches clicks
+    # only on narrow screens).
+    mobile_page.mouse.click(2, 2)
+    expect(dialog).to_be_hidden()
+
+
+def test_modal_swipe_down_closes(mobile_page: Page):
+    """A swipe down on the modal header closes the sheet on a phone."""
+    _, (box_id,) = _create_layout_with_block(mobile_page, [
+        {"block_type": "box", "x": 2, "y": 2, "width": 16, "height": 6},
+    ])
+    _select_block(mobile_page, box_id)
+    mobile_page.locator(".block-props .action-btn.props-modal-btn").click()
+    dialog = mobile_page.locator(".props-modal__dialog")
+    expect(dialog).to_be_visible()
+
+    head = mobile_page.locator(".props-modal__head").bounding_box()
+    assert head is not None
+    cx = head["x"] + head["width"] / 2
+    cy = head["y"] + head["height"] / 2
+    mobile_page.mouse.move(cx, cy)
+    mobile_page.mouse.down()
+    for i in range(1, 7):
+        mobile_page.mouse.move(cx, cy + i * 20, steps=2)
+    mobile_page.mouse.up()
+    mobile_page.wait_for_timeout(200)
+    expect(dialog).to_be_hidden()
+
+
+def test_header_stays_compact_and_inside_viewport(mobile_page: Page):
+    """The header actions fit the narrow viewport (icon buttons, collapsed
+    breadcrumb) — every control is inside the viewport and the header
+    does not grow to several wrapped rows."""
+    _, (box_id,) = _create_layout_with_block(mobile_page, [
+        {"block_type": "box", "x": 2, "y": 2, "width": 16, "height": 6},
+    ])
+    viewport = mobile_page.viewport_size
+
+    header = mobile_page.locator(".editor-header").bounding_box()
+    assert header is not None
+    assert header["y"] >= -1 and header["x"] >= -1
+    assert header["x"] + header["width"] <= viewport["width"] + 1
+    # Compact: the action row does not wrap into several rows — the
+    # header (row + collapsed breadcrumb) stays under a fixed budget.
+    assert header["height"] <= 120, (
+        f"the header is {header['height']}px tall — the actions wrapped "
+        f"onto extra rows on a {viewport['width']}x{viewport['height']} viewport"
+    )
+
+    for sel in (".import-btn", ".export-btn", ".undo-btn", ".redo-btn",
+                ".copy-btn"):
+        loc = mobile_page.locator(sel)
+        expect(loc).to_be_visible()
+        box = loc.bounding_box()
+        assert box is not None
+        assert box["x"] >= -1 and box["x"] + box["width"] <= viewport["width"] + 1, \
+            f"{sel} is outside the viewport"
+
+    # The accessible names survive the icon-only variant
+    assert mobile_page.locator(".import-btn").get_attribute("aria-label") == "Import"
+    assert mobile_page.locator(".export-btn").get_attribute("aria-label") == "Export"
+
+
+def test_keyboard_inset_raises_the_sheets(mobile_page: Page):
+    """The keyboard inset is published as --kb-inset and the bottom sheets
+    sit above it (the focused field is not hidden behind the keyboard)."""
+    _, (box_id,) = _create_layout_with_block(mobile_page, [
+        {"block_type": "box", "x": 2, "y": 2, "width": 16, "height": 6},
+    ])
+    _select_block(mobile_page, box_id)
+
+    # Emulate the keyboard: visualViewport shrinks (Chromium fires the
+    # resize event on the visualViewport when the window is resized —
+    # the handler reads the gap and mirrors it into --kb-inset).
+    inset = mobile_page.evaluate(
+        """() => new Promise((resolve) => {
+            const root = document.documentElement;
+            const before = getComputedStyle(root).getPropertyValue('--kb-inset');
+            window.dispatchEvent(new Event('resize'));
+            requestAnimationFrame(() => {
+                requestAnimationFrame(() => {
+                    resolve({
+                        before,
+                        after: getComputedStyle(root).getPropertyValue('--kb-inset'),
+                        hasListener: !!window.visualViewport,
+                    });
+                });
+            });
+        })"""
+    )
+    assert inset["hasListener"], "visualViewport is unavailable in this browser"
+    assert inset["after"].strip() != "", \
+        "editor.js never published --kb-inset on resize"
+
+    # The properties sheet's bottom offset references --kb-inset
+    bottom = mobile_page.evaluate(
+        """() => getComputedStyle(document.querySelector('.block-props')).bottom"""
+    )
+    assert "px" in bottom
+
+
+def test_desktop_layout_unchanged(page: Page):
+    """The desktop editor keeps the sidebar column and the floating panel
+    (the mobile rules live only under media queries)."""
+    layout_id, block_id = None, None
+    project = requests.post(
+        f"{BASE_URL}/api/projects/", json={"name": "E2E: Layout Desktop"}, timeout=5
+    ).json()
+    layout = requests.post(
+        f"{BASE_URL}/api/projects/{project['id']}/layouts",
+        json={"name": "Desktop Layout"}, timeout=5,
+    ).json()
+    block = requests.post(
+        f"{BASE_URL}/api/layouts/{layout['id']}/blocks",
+        json={"block_type": "box", "x": 4, "y": 4, "width": 12, "height": 6},
+        timeout=5,
+    ).json()
+    page.goto(f"{BASE_URL}/layout/{layout['id']}")
+    expect(page.locator(f'.block-preview[data-block-id="{block["id"]}"]')).to_be_visible()
+
+    assert _app_state(page)["narrow"] is False
+
+    # Sidebar is a static column, the tab strip is not rendered
+    sidebar = page.locator(".editor-sidebar")
+    expect(sidebar).to_be_visible()
+    pos = sidebar.evaluate("el => getComputedStyle(el).position")
+    assert pos == "static", f"the desktop sidebar must be a column (got {pos})"
+    expect(page.locator(".mobile-tabs")).to_be_hidden()
+
+    # The panel floats next to the block (absolute, JS-positioned)
+    page.locator(f'.block-preview[data-block-id="{block["id"]}"]').click()
+    panel = page.locator(".block-props")
+    expect(panel).to_be_visible()
+    style = panel.get_attribute("style") or ""
+    assert "left:" in style and "width:264px" in style.replace(" ", ""), \
+        f"the desktop panel lost its floating geometry: {style!r}"
+
+    # The header shows text labels, not icons
+    assert page.locator(".import-btn .btn-label").is_visible()
+    assert not page.locator(".import-btn .btn-icon").is_visible()

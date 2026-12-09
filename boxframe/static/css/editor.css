@@ -60,6 +60,60 @@
     gap: 8px;
 }
 
+/* Compact header (Этап 2, issue #5): every text button in the header carries
+   an icon twin. On lg/md the label is shown and the icon hidden — the desktop
+   look is unchanged; on small screens the pair flips, so the six actions fit
+   one 44px-high row on a 360–412px viewport instead of wrapping and eating
+   the canvas. The accessible name of the icon-only variant comes from the
+   button's aria-label (kept in the markup, never dropped). */
+.btn-icon { display: none; }
+
+/* ── Mobile panel tabs (Этап 2, issue #5) ──────────────────
+   On lg/md the sidebar is a normal column and the tab strip is not
+   rendered at all (display: none below). On small screens the sidebar
+   becomes a bottom sheet and the strip is its always-visible handle:
+   Palette / Elements / Properties. */
+.mobile-tabs {
+    display: none;
+    gap: 4px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+}
+
+.mobile-tab {
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 6px 4px;
+    border: 1px solid #333;
+    border-radius: 4px;
+    background: #1a1a2e;
+    color: #ccc;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+@media (hover: hover) {
+    .mobile-tab:hover:not(:disabled) {
+        border-color: var(--accent);
+        color: var(--accent);
+    }
+}
+
+.mobile-tab--active {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: rgba(233, 69, 96, 0.12);
+}
+
+.mobile-tab:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
 .editor-header__breadcrumb {
     display: flex;
     align-items: center;
@@ -1081,20 +1135,25 @@ body.file-drop-active::after {
 /* ── Responsive ───────────────────────────────────────────
    Брейкпоинты — см. соглашение в начале файла (xs ≤480, sm ≤767,
    md 768–1023). Прежний единый порог 800px заменён на sm (≤767):
-   stack-компоновка сайдбара остаётся у телефонов, планшет (768+)
-   получает десктопную раскладку. ────────────────────────────────── */
+   мобильный каркас (см. ниже, Этап 2) остаётся у телефонов, планшет
+   portrait (768+) получает десктопную раскладку.
 
-/* sm: телефон (portrait и landscape) — сайдбар stack-ом над холстом */
+   Мобильный каркас (Этап 2, issue #5) заводится на двух условиях:
+     · sm portrait  — телефон в портрете;
+     · landscape ≤1023 — телефон/малый планшет в ландшафте (у iPhone 13
+       landscape 844 CSS px — шире sm, но это всё ещё телефон: панель
+       обязана быть overlay, а не колонкой, съедающей холст).
+   Правила, которые baseline-тесты фиксируют именно на «голом» sm
+   (min-height 44px, font-size 16px), остаются в plain-блоке ≤767 — они
+   продублированы на (hover: none)/(pointer: coarse) ниже.
+   ─────────────────────────────────────────────────────── */
+
+/* sm: телефон portrait — холст на всю ширину, панели как bottom-sheet */
 @media (max-width: 767px) {
     .editor-body {
         grid-template-columns: 1fr;
-        grid-template-rows: auto 1fr;
-        overflow-y: auto;
-    }
-    .editor-sidebar {
-        border-right: none;
-        border-bottom: 1px solid var(--border);
-        max-height: 45vh;
+        grid-template-rows: 1fr;
+        overflow: hidden;
     }
     /* Кнопки шапки на узком экране переносятся — иначе ряд кнопок
        распирает документ по горизонтали (baseline: нет горизонтального
@@ -1131,12 +1190,210 @@ body.file-drop-active::after {
     }
 }
 
-/* Landscape на телефоне: нижняя safe-area (home indicator) уходит в
-   канвас, а не съедает строку палитры. */
-@media (max-width: 767px) and (orientation: landscape) {
-    .editor-sidebar {
-        max-height: 40vh;
+/* ── Этап 2 — компоновка на малых экранах (issue #5) ──────
+   Мобильный каркас: сайдбар больше не колонка, отъедающая холст, а
+   bottom-sheet с полосой табов (Palette / Elements / Properties);
+   плавающая панель свойств превращается в bottom-sheet на всю ширину;
+   модалка всех свойств — полноэкранная одноколоночная, закрывается тапом
+   по затемнению и свайпом вниз. Холст занимает весь viewport под хедером,
+   панели его только перекрывают (overlay) и клампятся по высоте, чтобы
+   холст оставался видимым ≥ 60% вьюпорта.
+
+   Компактный хедер: текстовые подписи кнопок меняются на иконки
+   (доступное имя — aria-label в разметке), breadcrumb свёрнут к имени
+   макета. Клавиатура: листы поднимаются над ней (--kb-inset ставит JS из
+   visualViewport). ───────────────────────────────────────────────── */
+
+/* Полоса табов — постоянный «хендл»bottom-sheet'а. */
+:root {
+    --mobile-tabbar-h: 52px;
+}
+
+@media (max-width: 767px), (max-width: 1023px) and (orientation: landscape) {
+    /* Компактный хедер: иконки вместо подписей (доступное имя —
+       aria-label), breadcrumb свёрнут (полный путь остаётся в DOM для
+       скринридеров и десктопа). */
+    .btn-icon { display: inline; }
+    .btn-label { display: none; }
+    .breadcrumb__path { display: none; }
+    .editor-header__breadcrumb { margin-top: 4px; font-size: 12px; }
+    .editor-header__actions { gap: 6px; }
+
+    /* Холст — единственный поток; панели поверх него. */
+    .editor-body {
+        grid-template-columns: 1fr;
+        grid-template-rows: 1fr;
+        overflow: hidden;
     }
+
+    /* Сайдбар → bottom-sheet: палитра и список элементов — один
+       скроллируемый лист (как на десктопе, но поверх холста и с клампом
+       по высоте), полоса табов — его постоянный хендл. Открытие листа
+       свойств прячет этот лист целиком (см. .sheet-props ниже). */
+    .editor-sidebar {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: calc(var(--kb-inset, 0px) + env(safe-area-inset-bottom));
+        z-index: 240;
+        border-right: none;
+        border-top: 1px solid var(--border);
+        box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.45);
+        /* Холст при открытом листе остаётся видимым ≥ 60% вьюпорта
+           (критерий приёмки #5): лист клампится 38dvh (2% запас на
+           скругления/погрешность dvh). */
+        max-height: min(38dvh, 420px);
+        padding-bottom: 0;
+        overflow-y: auto;
+    }
+    /* Полоса табов — первый ребёнок листа и sticky: при скролле секций
+       она остаётся сверху, а нижняя safe-area (home indicator) уходит в
+       её отступ (лист — последний элемент у нижнего края). */
+    .mobile-tabs {
+        display: flex;
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: var(--bg-card);
+        min-height: var(--mobile-tabbar-h);
+        padding-bottom: calc(6px + env(safe-area-inset-bottom));
+    }
+    /* Секции берут естественную высоту (скролл — у всего листа),
+       иначе flex:1 у .editor-elements схлопнул бы её в ноль. */
+    .editor-components,
+    .editor-elements {
+        overflow: visible;
+        flex: 0 0 auto;
+    }
+    /* Табы «Palette»/«Elements» — один и тот же лист (обе секции, скролл
+       внутри): таб подсвечивается и подскроллит к своей секции.
+       sheet-none — лист свёрнут, остаётся полоса табов (хендл), холст на
+       весь viewport; тап по пустому холсту сворачивает лист. */
+    .editor-root.sheet-none .editor-components,
+    .editor-root.sheet-none .editor-elements {
+        display: none;
+    }
+    /* Открыт лист свойств: секции сайдбара скрыты (два листа съедают
+       холст), полоса табов остаётся постоянным хендлом — лист свойств
+       садится над ней, так что палитра/элементы доступны в один тап. */
+    .editor-root.sheet-props .editor-components,
+    .editor-root.sheet-props .editor-elements {
+        display: none;
+    }
+
+    /* Панель свойств → bottom-sheet на всю ширину. left/top/width из
+       propsPanelStyle на узких экранах не выдаются (JS), позиционирует
+       CSS; bottom — над полосой табов и над клавиатурой (--kb-inset из
+       visualViewport). */
+    .block-props {
+        position: fixed;
+        left: 0;
+        right: 0;
+        width: auto;
+        bottom: calc(var(--kb-inset, 0px) + var(--mobile-tabbar-h)
+                     + env(safe-area-inset-bottom));
+        z-index: 250;
+        border-radius: 12px 12px 0 0;
+        border-left: none;
+        border-right: none;
+        border-bottom: none;
+        display: flex;
+        flex-direction: column;
+        /* Холст при открытом листе свойств остаётся видимым ≥ 60%
+           вьюпорта (критерий приёмки #5) — отсюда жёсткий кламп. */
+        max-height: min(26dvh, 280px);
+    }
+    .editor-root:not(.sheet-props) .block-props {
+        display: none;
+    }
+    /* Тело листа скроллится вместо фиксированных 400px (выше видимой
+       области холста в ландшафте телефона). */
+    .block-props__body {
+        max-height: none;
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+    }
+    .block-props__actions {
+        flex-wrap: wrap;
+        margin: 8px 8px 0;
+    }
+
+    /* Модалка всех свойств на телефоне: во всю ширину, прижата к низу
+       (bottom sheet), одноколоночная; закрывается тапом по затемнению
+       (overlay ловит клики) и свайпом вниз по шапке. Высота — по
+       содержимому с клампом почти во весь viewport, поэтому для коротких
+       блоков над листом остаётся полоса затемнения (её тап закрывает). */
+    .props-modal {
+        pointer-events: auto;
+        align-items: flex-end;
+    }
+    .props-modal__overlay {
+        pointer-events: auto;
+    }
+    /* 96px viewport-остатка сверху: затемнённая полоса остаётся тапабельной
+       (тап по ней закрывает) и холст виден — «полноэкранный» вариант
+       (100dvh) накрыл бы overlay целиком и закрыл оба пути выхода, кроме ×. */
+    .props-modal__dialog {
+        width: 100%;
+        max-width: 100vw;
+        max-height: calc(100vh - 96px);
+        max-height: calc(100dvh - 96px - var(--kb-inset, 0px));
+        border-radius: 12px 12px 0 0;
+        border-left: none;
+        border-right: none;
+        border-bottom: none;
+    }
+    /* Шапка — хендл свайпа вниз (touch-action: none — жест не должен
+       уйти в прокрутку страницы/листа). */
+    .props-modal__head {
+        cursor: default;
+        touch-action: none;
+    }
+    .props-section__body {
+        grid-template-columns: 1fr;
+    }
+    /* Геометрия остаётся трёхколоночной: X/Y/W/H/Order — короткие числа,
+       в одну колонку лист модалки стал бы нескончаемым. */
+    .props-section__body--3col {
+        grid-template-columns: repeat(3, 1fr);
+    }
+    .align-row {
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+}
+
+/* Landscape на телефоне: листы — боковые выдвижные панели, а не
+   нижние: по высоте в ландшафте почти ничего не остаётся. */
+@media (max-width: 1023px) and (orientation: landscape) {
+    .editor-sidebar {
+        top: 0;
+        right: 0;
+        left: auto;
+        bottom: 0;
+        max-height: none;
+        /* Drawer не съедает холст: 300px максимум, а на узком ландшафте
+           — 38vw (холст остаётся ≥ 60% ширины, критерий приёмки #5). */
+        width: min(300px, 38vw);
+        border-top: none;
+        border-left: 1px solid var(--border);
+        padding-bottom: env(safe-area-inset-bottom);
+    }
+    .block-props {
+        top: 0;
+        right: 0;
+        left: auto;
+        bottom: 0;
+        width: min(300px, 38vw);
+        max-height: none;
+        border-radius: 0;
+        border-left: 1px solid var(--border);
+        border-bottom: none;
+    }
+    /* В ландшафте у модалки сохраняется верхний зазор (см. основной
+       мобильный блок): затемнённая полоса сверху остаётся тапабельной
+       (тап закрывает). max-height: 100dvh накрыл бы overlay целиком. */
 }
 
 /* ── Touch input (Этап 1, issue #4) ───────────────────────
@@ -1257,6 +1514,9 @@ body.file-drop-active::after {
     .palette-btn {
         min-height: 44px;
     }
+    .mobile-tab {
+        min-height: 44px;
+    }
     .btn-sm {
         min-height: 44px;
     }
@@ -1298,7 +1558,8 @@ body.file-drop-active::after {
     .action-btn,
     .style-btn,
     .block-item,
-    .dropdown__item {
+    .dropdown__item,
+    .mobile-tab {
         min-height: 44px;
     }
     .prop input,

@@ -16,6 +16,7 @@
      listeners, double fetches) -->
 <div x-data="editorApp()"
      data-layout-id="{{ layout.id }}" data-project-id="{{ layout.project_id }}"
+     :class="sheetClasses"
      class="editor-root">
 
     <!-- Hidden file input for layout import (opened by the Import button) -->
@@ -28,10 +29,16 @@
         <div class="editor-header__top">
             <a href="/" class="logo">boxframe</a>
             <div class="editor-header__actions">
+                <!-- Each text button carries an icon twin (btn-icon) that is
+                     shown only on small screens, where the label is hidden
+                     (Этап 2, issue #5: compact header). The accessible name
+                     comes from aria-label, so the icon-only variant stays
+                     announced by screen readers. -->
                 <button class="btn btn-sm import-btn" @click="$refs.importFile.click()"
-                        title="Import a layout from a JSON file">Import</button>
+                        title="Import a layout from a JSON file" aria-label="Import"><span class="btn-icon" aria-hidden="true">📥</span><span class="btn-label">Import</span></button>
                 <div class="dropdown" x-data="{ open: false }" @click.outside="open = false">
-                    <button class="btn btn-sm" @click="open = !open">Export...</button>
+                    <button class="btn btn-sm export-btn" @click="open = !open"
+                            aria-label="Export"><span class="btn-icon" aria-hidden="true">📤</span><span class="btn-label">Export...</span></button>
                     <div class="dropdown__menu" x-show="open" x-cloak>
                         <button class="dropdown__item" @click="exportAs('json'); open = false">📋 JSON</button>
                         <button class="dropdown__item" @click="exportAs('markdown'); open = false">📝 Markdown</button>
@@ -42,16 +49,23 @@
                         title="Undo (Ctrl+Z)">↶</button>
                 <button class="btn btn-sm redo-btn" @click="redo()" :disabled="redoCount === 0"
                         title="Redo (Ctrl+Shift+Z)">↷</button>
-                <button class="btn btn-sm copy-btn" @click="copyRaw()">Copy</button>
+                <button class="btn btn-sm copy-btn" @click="copyRaw()"
+                        aria-label="Copy layout as text"><span class="btn-icon" aria-hidden="true">⧉</span><span class="btn-label">Copy</span></button>
                 <button class="btn btn-sm clear-layout-btn" x-show="blocks.length > 0" x-cloak
-                        @click="clearLayout()" title="Remove all blocks (asks for confirmation)">Clear</button>
+                        @click="clearLayout()" title="Remove all blocks (asks for confirmation)"
+                        aria-label="Clear layout"><span class="btn-icon" aria-hidden="true">🗑</span><span class="btn-label">Clear</span></button>
             </div>
         </div>
         <nav class="editor-header__breadcrumb">
-            <a href="/">projects</a>
-            <span class="sep">←</span>
-            <a href="/project/{{ layout.project_id }}">{{ project_name }}</a>
-            <span class="sep">←</span>
+            <!-- На малых экранах путь свёрнут (CSS: .breadcrumb__path
+                 display:none), остаётся только имя макета — ссылка на
+                 проект есть в логотипе. -->
+            <span class="breadcrumb__path">
+                <a href="/">projects</a>
+                <span class="sep">←</span>
+                <a href="/project/{{ layout.project_id }}">{{ project_name }}</a>
+                <span class="sep">←</span>
+            </span>
             <span class="current">{{ layout.name }}</span>
         </nav>
     </header>
@@ -60,6 +74,28 @@
     <div class="editor-body">
         <!-- Sidebar -->
         <aside class="editor-sidebar">
+            <!-- Mobile bottom-sheet tabs (Этап 2, issue #5). Hidden on
+                 md/lg (display:none); on a phone the sidebar is a bottom
+                 sheet and this strip is its always-visible handle. The
+                 Properties tab is disabled with no selection. -->
+            <div class="mobile-tabs" role="tablist" aria-label="Editor panels">
+                <button class="mobile-tab mobile-tab--palette" role="tab"
+                        :class="{ 'mobile-tab--active': mobileSheet === 'palette' }"
+                        :aria-selected="mobileSheet === 'palette'"
+                        @click="setMobileSheet('palette')"
+                        title="Show the component palette" aria-label="Palette">▦ Palette</button>
+                <button class="mobile-tab mobile-tab--elements" role="tab"
+                        :class="{ 'mobile-tab--active': mobileSheet === 'elements' }"
+                        :aria-selected="mobileSheet === 'elements'"
+                        @click="setMobileSheet('elements')"
+                        title="Show the element list" aria-label="Elements">☰ Elements</button>
+                <button class="mobile-tab mobile-tab--props" role="tab"
+                        :class="{ 'mobile-tab--active': mobileSheet === 'props' }"
+                        :aria-selected="mobileSheet === 'props'"
+                        :disabled="!selectedBlock"
+                        @click="setMobileSheet('props')"
+                        title="Show the properties of the selected block" aria-label="Properties">⚙ Properties</button>
+            </div>
             <div class="editor-components">
                 <div class="section-title">Components</div>
                 <!-- Placement mode (touch, issue #4): the armed type is
@@ -220,7 +256,11 @@
          modal hides. -->
     <div class="props-modal" x-show="showPropsModal && selectedBlock && !editingBlock"
          x-cloak x-effect="if (!selectedBlock) showPropsModal = false">
-        <div class="props-modal__overlay"></div>
+        <!-- On a phone the overlay is clickable (CSS re-enables
+             pointer-events) and tapping it closes the modal (Этап 2,
+             issue #5). On desktop the container stays pointer-events:none
+             so this handler never fires there. -->
+        <div class="props-modal__overlay" @click="closePropsModal()"></div>
         <div class="props-modal__dialog" role="dialog" aria-modal="true"
              :style="modalDialogStyle">
             <div class="props-modal__head" @pointerdown="startModalDrag($event)">
