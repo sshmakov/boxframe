@@ -378,17 +378,30 @@ def _dispatch_pointer_on(page: Page, selector: str, etype: str, x: float, y: flo
 
 def test_touch_targets_at_least_44px(mobile_page: Page):
     """Palette and header buttons reach a 44px touch target on mobile."""
-    _create_layout_with_block(mobile_page, [
+    _, (box_id,) = _create_layout_with_block(mobile_page, [
         {"block_type": "box", "x": 2, "y": 2, "width": 8, "height": 4},
     ])
-    for sel in (".palette-btn", ".btn-sm", ".action-btn"):
+    # Select the block so the properties panel (and its action buttons)
+    # is visible — hidden elements have no bounding box.
+    m = _metrics(mobile_page, box_id, 8, 4)
+    cx = m["container"]["x"] + 16 + 4 * m["cw"]
+    cy = m["container"]["y"] + 16 + 2 * m["ch"]
+    _dispatch_pointer(mobile_page, "pointerdown", cx, cy)
+    mobile_page.wait_for_timeout(50)
+    _dispatch_pointer(mobile_page, "pointerup", cx, cy)
+    mobile_page.wait_for_timeout(200)
+
+    checked = 0
+    for sel in (".palette-btn", ".btn-sm", ".action-btn", ".style-btn"):
         loc = mobile_page.locator(sel).first
-        if loc.count() == 0:
+        if loc.count() == 0 or not loc.is_visible():
             continue
         loc.scroll_into_view_if_needed()
         box = loc.bounding_box()
         assert box is not None, f"{sel}: no box"
         assert box["height"] >= 44, f"{sel} height {box['height']} < 44"
+        checked += 1
+    assert checked >= 3, f"expected ≥3 visible controls, got {checked}"
 
 
 def test_input_font_size_16px_no_zoom(mobile_page: Page):
