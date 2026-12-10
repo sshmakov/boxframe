@@ -3,6 +3,7 @@ API tests for layouts endpoints.
 """
 
 import asyncio
+import re
 
 from fastapi.testclient import TestClient
 
@@ -265,6 +266,37 @@ def test_render_layout(client: TestClient):
     assert '<div class="ascii-art"' in data["html"]
     assert "white-space: pre" in data["html"]
     assert "<pre" not in data["html"]
+
+
+def test_render_ascii_art_inline_style_has_no_font_family(client: TestClient):
+    """The .ascii-art inline style must not set font-family.
+
+    Regression: an inline `font-family: monospace` overrode the stylesheet
+    rule `.canvas-container .ascii-art { font-family: var(--font-canvas) }`,
+    so the JetBrains Mono webfont never applied (notably on mobile
+    browsers).  The inline style keeps the other properties but leaves the
+    family to the CSS custom property.
+    """
+    _, layout_id = _create_project_with_layout(client)
+
+    client.post(f"/api/layouts/{layout_id}/blocks", json={
+        "block_type": "box",
+        "x": 0, "y": 0, "width": 10, "height": 3,
+        "content": "Test",
+    })
+
+    r = client.get(f"/api/layouts/{layout_id}/render")
+    assert r.status_code == 200
+    html = r.json()["html"]
+
+    m = re.search(r'<div class="ascii-art" style="([^"]*)"', html)
+    assert m, "expected a .ascii-art layer with an inline style"
+    assert "font-family" not in m.group(1), \
+        "the .ascii-art inline style must not set font-family"
+    # The remaining inline properties are untouched
+    for prop in ("font-size: 12px", "line-height: 1.2",
+                 "display: block", "white-space: pre"):
+        assert prop in m.group(1)
 
 
 def test_render_empty_layout(client: TestClient):

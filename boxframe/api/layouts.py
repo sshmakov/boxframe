@@ -388,7 +388,7 @@ async def render_layout(
         # first row when the art starts with an empty row (topmost block
         # not at y=0) and shift the art up one row relative to the overlays.
         ascii_html = (
-            f'<div class="ascii-art" style="font-family: monospace; font-size: 12px; '
+            f'<div class="ascii-art" style="font-size: 12px; '
             f'line-height: 1.2; display: block; white-space: pre; '
             f'width:{pre_width}px; height:{pre_height}px; '
             f'background: #1a1a2e; color: #e0e0e0;">'

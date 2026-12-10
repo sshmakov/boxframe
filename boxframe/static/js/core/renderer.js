@@ -1837,7 +1837,7 @@
         var preHeight = round1(canvas[1] * charHeightPx);
 
         var asciiHtml =
-            '<div class="ascii-art" style="font-family: monospace; font-size: 12px; ' +
+            '<div class="ascii-art" style="font-size: 12px; ' +
             "line-height: 1.2; display: block; white-space: pre; " +
             "width:" + preWidth + "px; height:" + preHeight + "px; " +
             'background: #1a1a2e; color: #e0e0e0;">' +
