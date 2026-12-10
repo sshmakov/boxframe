@@ -338,8 +338,13 @@ function editorApp() {
 
             // Measure char size AFTER Alpine.js has rendered the .ascii-art
             // layer, then re-render with exact pixel dimensions so overlays
-            // align.
-            this.$nextTick(() => {
+            // align. The canvas uses the JetBrains Mono web-font (box-drawing
+            // coverage on mobile); wait for it to load before the first
+            // measurement so charWidth is taken from the real glyph metrics,
+            // not a fallback that may differ on mobile (FOUT). document.fonts
+            // is missing only in very old engines — then measure immediately.
+            this.$nextTick(async () => {
+                await this._waitForCanvasFont();
                 this._measureCharSize();
                 this.refreshRender();
             });
@@ -546,6 +551,26 @@ function editorApp() {
         },
 
         // ── Char-size measurement ───────────────────────────────
+
+        // Wait for the canvas web-font (JetBrains Mono) to be loaded before
+        // measuring character metrics. With font-display: swap the browser
+        // first paints the ASCII art in a fallback face; measuring during
+        // that window can pick up a fallback whose advance differs on a
+        // mobile browser, misaligning the block overlays against the art.
+        // document.fonts is undefined only in very old engines — resolve
+        // immediately then. A timeout bounds the wait so a failed font load
+        // never blocks the editor.
+        _waitForCanvasFont() {
+            if (!document.fonts || !document.fonts.load) return Promise.resolve();
+            const loaded = document.fonts
+                .load('400 11px "JetBrains Mono"', '─│┌┐└┘├┤┬┴┼█▀▄')
+                .then(() => document.fonts.ready)
+                .catch(() => {});
+            return Promise.race([
+                loaded,
+                new Promise((resolve) => setTimeout(resolve, 2000)),
+            ]);
+        },
 
         _measureCharSize() {
             const art = document.querySelector('.canvas-container .ascii-art');
