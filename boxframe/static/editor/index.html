@@ -32,6 +32,8 @@
                      announced by screen readers. -->
                 <button class="btn btn-sm import-btn" @click="$refs.importFile.click()"
                         title="Import a layout from a JSON file" aria-label="Import"><span class="btn-icon" aria-hidden="true">📥</span><span class="btn-label">Import</span></button>
+                <button class="btn btn-sm ascii-import-btn" @click="asciiImportOpen = true"
+                        title="Import blocks from ASCII pseudographics" aria-label="Import ASCII"><span class="btn-icon" aria-hidden="true">🔤</span><span class="btn-label">Import ASCII</span></button>
                 <div class="dropdown" x-data="{ open: false }" @click.outside="open = false">
                     <button class="btn btn-sm export-btn" @click="open = !open"
                             aria-label="Export"><span class="btn-icon" aria-hidden="true">📤</span><span class="btn-label">Export...</span></button>
@@ -266,6 +268,26 @@
             <div class="props-modal__body" x-html="propsModalHTML"></div>
         </div>
     </div>
+
+    <!-- ASCII import modal (Import ASCII button in the header). Placed at
+         the end of the root so its hidden .btn-sm controls come AFTER the
+         header/panel buttons in DOM order (the touch-target e2e picks the
+         first visible .btn-sm). -->
+    <div class="modal" x-show="asciiImportOpen" x-cloak @click.self="asciiImportOpen = false">
+        <div class="modal__panel">
+            <h3>Import ASCII</h3>
+            <p class="modal__hint">Paste pseudographic art below:</p>
+            <textarea x-model="asciiInput" class="ascii-import-area"
+                      rows="14" placeholder="┌──────────┐&#10;│          │&#10;└──────────┘"></textarea>
+            <div class="modal__actions">
+                <label><input type="radio" x-model="asciiMode" value="replace"> Replace</label>
+                <label><input type="radio" x-model="asciiMode" value="add"> Add</label>
+                <button class="btn btn-sm" @click="asciiImportOpen = false">Cancel</button>
+                <button class="btn btn-sm btn-primary" @click="doImportAscii()"
+                        :disabled="!asciiInput.trim()">Import</button>
+            </div>
+        </div>
+    </div>
 </div>
 
 <script src="../js/alpine.min.js" defer></script>
@@ -274,6 +296,7 @@
 <script src="../js/core/store.js"></script>
 <script src="../js/core/history.js"></script>
 <script src="../js/core/import.js"></script>
+<script src="../js/core/ascii_parser.js"></script>
 <script src="../js/editor.js"></script>
 </body>
 </html>

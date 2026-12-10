@@ -164,6 +164,11 @@ function editorApp() {
         undoCount: 0,
         redoCount: 0,
 
+        // ── ASCII import state ──────────────────────────────────
+        asciiImportOpen: false,
+        asciiInput: '',
+        asciiMode: 'replace',
+
         // ── Inline content editing state ────────────────────
         editingBlock: null,    // block being edited (null = editor closed)
         editText: '',          // textarea content while editing
@@ -3869,7 +3874,66 @@ function editorApp() {
                 console.error('Failed to import layout:', err);
                 alert('Failed to import the layout: ' + err.message);
             }
-        }
+        },
+
+        // ── Import ASCII (paste pseudographics → blocks) ─────────
+        async doImportAscii() {
+            if (!this.asciiInput.trim()) return;
+            const ascii = this.asciiInput;
+            if (this.layoutId) {
+                try {
+                    const resp = await fetch(`/api/layouts/${this.layoutId}/import-ascii`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ ascii: ascii, mode: this.asciiMode }),
+                    });
+                    if (!resp.ok) {
+                        const err = await resp.json().catch(() => ({}));
+                        alert('Import failed: ' + (err.detail || resp.statusText));
+                        return;
+                    }
+                    this.asciiImportOpen = false;
+                    this.asciiInput = '';
+                    await this._syncStateFromStore();
+                } catch (err) {
+                    console.error('ASCII import error:', err);
+                    alert('ASCII import failed: ' + err.message);
+                }
+            } else {
+                const parsed = parseAscii(ascii);
+                if (!parsed.blocks.length) {
+                    alert('No blocks detected in the pasted ASCII art.');
+                    return;
+                }
+                const mode = this.asciiMode;
+                let state;
+                if (mode === 'add') {
+                    const existing = await this.store.load();
+                    const prepared = prepareImport(parsed.blocks, existing.blocks, 'add');
+                    state = {
+                        width: this.layoutWidth,
+                        height: this.layoutHeight,
+                        blocks: existing.blocks.concat(prepared),
+                    };
+                } else {
+                    const prepared = prepareImport(parsed.blocks, null, 'replace');
+                    state = {
+                        width: parsed.width || this.layoutWidth,
+                        height: parsed.height || this.layoutHeight,
+                        blocks: prepared,
+                    };
+                }
+                try {
+                    await this.store.replaceState(state);
+                    this.asciiImportOpen = false;
+                    this.asciiInput = '';
+                    await this._syncStateFromStore();
+                } catch (err) {
+                    console.error('ASCII import error:', err);
+                    alert('ASCII import failed: ' + err.message);
+                }
+            }
+        },
     };
 }
 

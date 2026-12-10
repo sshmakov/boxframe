@@ -460,3 +460,54 @@ async def export_layout(layout_id: str, db: AsyncSession = Depends(get_db)):
     ascii_art = await service.render_layout(layout_id)
 
     return ExportOut(layout_json=json_data, markdown=markdown, ascii=ascii_art)
+
+
+# ── ASCII import ──────────────────────────────────────────
+
+class AsciiImport(BaseModel):
+    ascii: str = Field(..., min_length=1)
+    mode: str = Field(default="replace", pattern="^(replace|add)$")
+
+
+@router.post("/{layout_id}/import-ascii", response_model=LayoutOut)
+async def import_ascii(layout_id: str, data: AsciiImport, db: AsyncSession = Depends(get_db)):
+    """Import blocks from pseudographic ASCII text into a layout.
+
+    Parses the ASCII art back into blocks and inserts them.
+    mode="replace" — replaces all existing blocks.
+    mode="add"     — appends the parsed blocks alongside existing ones.
+    """
+    from boxframe.services.ascii_parser import parse_ascii
+
+    service = LayoutService(db)
+    layout = await service.get_layout(layout_id)
+    if not layout:
+        raise HTTPException(status_code=404, detail="Layout not found")
+
+    _, _, blocks = parse_ascii(data.ascii)
+    if not blocks:
+        raise HTTPException(status_code=400, detail="No blocks detected in ASCII input")
+
+    if data.mode == "replace":
+        updated = await service.replace_blocks(layout_id, blocks)
+    else:
+        existing = [
+            {
+                "id": b.id, "block_type": b.block_type,
+                "x": b.x, "y": b.y,
+                "width": b.width, "height": b.height,
+                "content": b.content, "border_style": b.border_style,
+                "parent_id": b.parent_id, "meta": b.meta or {},
+                "order": b.order,
+            }
+            for b in layout.blocks
+        ]
+        max_order = max((b.order for b in layout.blocks), default=-1)
+        for b in blocks:
+            b["order"] = b["order"] + max_order + 1
+        all_blocks = existing + blocks
+        updated = await service.replace_blocks(layout_id, all_blocks)
+
+    if not updated:
+        raise HTTPException(status_code=500, detail="Import failed")
+    return updated
