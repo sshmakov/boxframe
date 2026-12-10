@@ -1181,6 +1181,14 @@ body.file-drop-active::after {
     .editor-elements {
         padding: 12px;
     }
+    /* Седьмая кнопка хедера (Import ASCII) не влезает в 390px при gap 6px
+       (logo 86 + actions 282 > 366) — ряд переносился и хедер вырастал до
+       126px. На xs зазор между иконочными кнопками компактнее.
+       Специфичность выше, чем у `.editor-header__actions { gap: 6px }`
+       в комбинированном мобильном блоке ниже по файлу. */
+    .editor-header__top .editor-header__actions {
+        gap: 4px;
+    }
 }
 
 /* md: планшет — десктопная раскладка, чуть компактнее отступы шапки */

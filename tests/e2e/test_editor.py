@@ -145,10 +145,18 @@ def test_double_click_edits_block_content(page: Page):
     # Editor closes after saving
     expect(page.locator(".block-edit-overlay")).not_to_be_visible()
 
-    # Content is persisted in the database
-    r = requests.get(f"{BASE_URL}/api/layouts/{layout_id}", timeout=5)
-    block = next(b for b in r.json()["blocks"] if b["id"] == block_id)
-    assert block["content"] == "New text"
+    # Content is persisted in the database. The commit is fire-and-forget
+    # from the keydown handler, so the PUT may still be in flight when the
+    # overlay hides — poll until the server has stored the new content.
+    content = None
+    for _ in range(20):
+        r = requests.get(f"{BASE_URL}/api/layouts/{layout_id}", timeout=5)
+        block = next(b for b in r.json()["blocks"] if b["id"] == block_id)
+        content = block["content"]
+        if content == "New text":
+            break
+        page.wait_for_timeout(100)
+    assert content == "New text"
 
 
 def test_double_click_esc_cancels_edit(page: Page):
@@ -310,10 +318,17 @@ def test_inline_edit_autosizes_text_block(page: Page):
     textarea.press("Enter")
     expect(page.locator(".block-edit-overlay")).not_to_be_visible()
 
-    # The server autosized the block to the new content (11×1, no border)
-    r = requests.get(f"{BASE_URL}/api/layouts/{layout_id}", timeout=5)
-    block = next(b for b in r.json()["blocks"] if b["id"] == block_id)
-    assert (block["width"], block["height"]) == (11, 1)
+    # The server autosized the block to the new content (11×1, no border).
+    # Same fire-and-forget commit as above — poll until the PUT lands.
+    size = (0, 0)
+    for _ in range(20):
+        r = requests.get(f"{BASE_URL}/api/layouts/{layout_id}", timeout=5)
+        block = next(b for b in r.json()["blocks"] if b["id"] == block_id)
+        size = (block["width"], block["height"])
+        if size == (11, 1):
+            break
+        page.wait_for_timeout(100)
+    assert size == (11, 1)
 
     # The canvas preview grew — the editor merged the stored result back.
     # The commit is fire-and-forget from the keydown handler, so the PUT
