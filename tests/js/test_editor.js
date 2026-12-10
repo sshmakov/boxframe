@@ -256,7 +256,7 @@ function startMoveDrag(app, block) {
     app.pendingToggle = false;
     app.dragStartX = 100;
     app.dragStartY = 100;
-    app.onCanvasMouseMove({ clientX: 110, clientY: 105, preventDefault() {} });
+    app.onCanvasPointerMove({ clientX: 110, clientY: 105, pointerType: "mouse", preventDefault() {} });
 }
 
 test("drag start does not select the block (selection only on click)", () => {
@@ -288,12 +288,13 @@ test("hover-resize does not select the block", () => {
 
     const e = {
         button: 0,
+        pointerType: "mouse",
         target: {
             closest: (sel) =>
                 sel === ".block-preview" ? { dataset: { blockId: "b1" } } : null,
         },
     };
-    app.onResizeHandleMouseDown(e);
+    app.onResizeHandlePointerDown(e);
 
     assert.equal(target.id, "b1");
     assert.deepEqual(app.selectedIds, []);
@@ -360,14 +361,14 @@ function cornerResize(app, block, corner, dx, dy, selectedIds) {
     app._showPreview = () => {};
     app.selectedIds = selectedIds || [block.id];
     app._startResizeDrag(block, {
-        clientX: 0, clientY: 0, preventDefault() {}, stopPropagation() {},
+        clientX: 0, clientY: 0, pointerType: "mouse", preventDefault() {}, stopPropagation() {},
     }, corner);
-    app.onCanvasMouseMove({
-        clientX: dx, clientY: dy, preventDefault() {}, stopPropagation() {},
+    app.onCanvasPointerMove({
+        clientX: dx, clientY: dy, pointerType: "mouse", preventDefault() {}, stopPropagation() {},
     });
 }
 
-test("onSelectionResizeMouseDown: the corner is read from the handle", () => {
+test("onSelectionResizePointerDown: the corner is read from the handle", () => {
     const app = appWith([block("b1", "box", 2, 2, 20, 4)]);
     app.charWidth = 8;
     app.charHeight = 16;
@@ -380,12 +381,13 @@ test("onSelectionResizeMouseDown: the corner is read from the handle", () => {
 
     const e = {
         button: 0,
+        pointerType: "mouse",
         target: {
             closest: (sel) =>
                 sel === ".sel-resize" ? { dataset: { corner: "nw" } } : null,
         },
     };
-    app.onSelectionResizeMouseDown(e);
+    app.onSelectionResizePointerDown(e);
 
     assert.equal(corner, "nw");
 });
@@ -715,16 +717,17 @@ test("applyPropValue: an order change re-sorts the block list", async () => {
     assert.equal(app.blocks[0].order, 5);
 });
 
-// Simulates a mousedown on the canvas (the "pending" state).
-function canvasMouseDown(app, gridPos) {
+// Simulates a pointerdown on the canvas (the "pending" state).
+function canvasPointerDown(app, gridPos) {
     const e = {
-        button: 0, shiftKey: false, ctrlKey: false, metaKey: false,
+        button: 0, pointerType: "mouse",
+        shiftKey: false, ctrlKey: false, metaKey: false,
         clientX: 0, clientY: 0,
         target: { closest: () => null },
         preventDefault() {},
     };
     app._pixelToGrid = () => gridPos;
-    app.onCanvasMouseDown(e);
+    app.onCanvasPointerDown(e);
     return e;
 }
 
@@ -737,7 +740,7 @@ test("mousedown: a non-selected topmost block wins over the selection bbox", () 
     app.selectedIds = ["sel"];
     app._reorderBlocks();
 
-    canvasMouseDown(app, { x: 8, y: 4 }); // on "top" (inside "sel"'s bbox)
+    canvasPointerDown(app, { x: 8, y: 4 }); // on "top" (inside "sel"'s bbox)
 
     assert.equal(app.dragMode, "pending");
     assert.equal(app.dragSelection, false);
@@ -751,7 +754,7 @@ test("mousedown: empty canvas inside the selection bbox still drags the selectio
     ]);
     app.selectedIds = ["a", "b"];
 
-    canvasMouseDown(app, { x: 20, y: 2 }); // empty, inside the group bbox
+    canvasPointerDown(app, { x: 20, y: 2 }); // empty, inside the group bbox
 
     assert.equal(app.dragMode, "pending");
     assert.equal(app.dragSelection, true);
@@ -764,10 +767,114 @@ test("mousedown: a press on a selected block drags the selection", () => {
     ]);
     app.selectedIds = ["a", "b"];
 
-    canvasMouseDown(app, { x: 5, y: 2 }); // on "a" (selected)
+    canvasPointerDown(app, { x: 5, y: 2 }); // on "a" (selected)
 
     assert.equal(app.dragMode, "pending");
     assert.equal(app.dragSelection, true);
+});
+
+// ── Pointer input (Этап 1, issue #4) ─────────────────────
+
+test("_dragThreshold: 10px for touch, 3px for mouse/pen", () => {
+    const app = appWith([]);
+    app.pointerType = "touch";
+    assert.equal(app._dragThreshold(), 10);
+    app.pointerType = "mouse";
+    assert.equal(app._dragThreshold(), 3);
+    app.pointerType = "pen";
+    assert.equal(app._dragThreshold(), 3);
+});
+
+test("canEditText: lines and grids have no editable content", () => {
+    const app = appWith([]);
+    assert.equal(app.canEditText({ block_type: "box" }), true);
+    assert.equal(app.canEditText({ block_type: "text" }), true);
+    assert.equal(app.canEditText({ block_type: "hline" }), false);
+    assert.equal(app.canEditText({ block_type: "vline" }), false);
+    assert.equal(app.canEditText({ block_type: "grid" }), false);
+    assert.equal(app.canEditText(null), false);
+});
+
+test("startTextEdit: opens the editor for an editable block only", () => {
+    const app = appWith([block("b1", "box", 2, 2, 20, 4)]);
+    app.blocks[0].content = "hi";
+    app.$nextTick = () => {};
+    app.startTextEdit(app.blocks[0]);
+    assert.equal(app.editingBlock.id, "b1");
+    assert.equal(app.editText, "hi");
+
+    app.editingBlock = null;
+    app.startTextEdit({ id: "l", block_type: "hline" });
+    assert.equal(app.editingBlock, null);
+});
+
+test("editSelectedText: edits the primary selected block", () => {
+    const app = appWith([block("b1", "box", 2, 2, 20, 4)]);
+    app.$nextTick = () => {};
+    app.selectedIds = ["b1"];
+    app.editSelectedText();
+    assert.equal(app.editingBlock.id, "b1");
+});
+
+test("setPlacementType: arms, re-tapping the same type disarms", () => {
+    const app = appWith([]);
+    app.setPlacementType("box");
+    assert.equal(app.placementType, "box");
+    app.setPlacementType("box"); // toggle off
+    assert.equal(app.placementType, null);
+    app.setPlacementType("button");
+    assert.equal(app.placementType, "button");
+    app.cancelPlacement();
+    assert.equal(app.placementType, null);
+});
+
+test("onPaletteClick: a touch tap already resolved is swallowed", () => {
+    const app = appWith([]);
+    let added = 0;
+    app.addBlock = async () => { added++; };
+    // mouse: no guard flag → adds
+    app.paletteTapHandled = false;
+    app.onPaletteClick("box");
+    assert.equal(added, 1);
+    // touch: the pointer handlers resolved the tap → swallow the click
+    app.paletteTapHandled = true;
+    app.onPaletteClick("box");
+    assert.equal(added, 1);
+    // the flag is consumed by the swallowed click
+    assert.equal(app.paletteTapHandled, false);
+});
+
+test("_createBlockAt: a canvas drop stores absolute coords + defaults", async () => {
+    const app = appWith([]);
+    const calls = [];
+    app.store = {
+        createBlock: async (p) => { calls.push(p); return Object.assign({ id: "n" }, p); },
+    };
+    app.refreshRender = async () => {};
+    app._reorderBlocks = () => {};
+    const d = app._blockDefaults("box");
+    await app._createBlockAt("box", 5, 7);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].block_type, "box");
+    assert.equal(calls[0].x, 5);
+    assert.equal(calls[0].y, 7);
+    assert.equal(calls[0].width, d.width);
+    assert.equal(calls[0].height, d.height);
+});
+
+test("_createBlockAt: a drop into a box parents the block (relative coords)", async () => {
+    const app = appWith([block("box", "box", 0, 0, 30, 12)]);
+    const calls = [];
+    app.store = {
+        createBlock: async (p) => { calls.push(p); return Object.assign({ id: "n" }, p); },
+    };
+    app.refreshRender = async () => {};
+    app._reorderBlocks = () => {};
+    // (5,5) center lands inside the box → child at rel (4,4)
+    await app._createBlockAt("text", 5, 5);
+    assert.equal(calls[0].parent_id, "box");
+    assert.equal(calls[0].x, 4);
+    assert.equal(calls[0].y, 4);
 });
 
 // ── selectionToAscii (Copy button → clipboard) ───────────
@@ -1295,4 +1402,37 @@ test("applyPropValue: plain box (no attached chrome) keeps single updateBlock", 
     const calls = batchStub(app);
     await app.applyPropValue({ key: "height", kind: "number" }, 2);
     assert.deepEqual(calls[0], { id: "p", props: { height: 2 } });
+});
+
+// ── Elements-tree row highlight (Этап 1, issue #4) ───────
+// The rows drive the canvas outline through Pointer Events instead of
+// @mouseenter/@mouseleave: a touch tap must not leave a sticky highlight.
+
+test("onRowPointerEnter/Leave: only a mouse pointer hovers", () => {
+    const app = appWith([]);
+    app.onRowPointerEnter({ pointerType: "touch" }, "b1");
+    assert.equal(app.hoveredBlockId, null);
+    app.onRowPointerEnter({ pointerType: "mouse" }, "b1");
+    assert.equal(app.hoveredBlockId, "b1");
+    app.onRowPointerLeave({ pointerType: "touch" }, "b1");
+    assert.equal(app.hoveredBlockId, "b1", "a touch leave must not clear it");
+    app.onRowPointerLeave({ pointerType: "mouse" }, "b1");
+    assert.equal(app.hoveredBlockId, null);
+});
+
+test("onRowPointerDown: a touch tap highlights the row for a moment", () => {
+    const app = appWith([]);
+    app.onRowPointerDown({ pointerType: "touch" }, "b1");
+    assert.equal(app.hoveredBlockId, "b1");
+    assert.ok(app.hoverClearTimer, "a clear timer must be armed");
+
+    // A second tap on another row moves the highlight (one outline only).
+    app.onRowPointerDown({ pointerType: "touch" }, "b2");
+    assert.equal(app.hoveredBlockId, "b2");
+
+    // A mouse press does not start the tap highlight (hover owns it).
+    app._clearHoverTimer();
+    app.setHover(null);
+    app.onRowPointerDown({ pointerType: "mouse" }, "b3");
+    assert.equal(app.hoveredBlockId, null);
 });

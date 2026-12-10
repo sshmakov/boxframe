@@ -183,7 +183,10 @@ function editorApp() {
 
         // Hover highlight driven by the elements tree: hovering a row
         // outlines the matching block on the canvas (informational, no click).
+        // On touch there is no hover — a tap on a row highlights the block
+        // for a moment instead (issue #4), then this timer clears it.
         hoveredBlockId: null,
+        hoverClearTimer: null,
 
         // ── Marquee (rubber-band) selection state ──────────────
         marquee: null,         // { startX, startY, curX, curY, add } in content px
@@ -208,6 +211,31 @@ function editorApp() {
         // the session (close/reopen keeps the spot), resets on reload.
         modalPos: null,
         modalDrag: null,
+
+        // ── Pointer input (Этап 1 — touch, issue #4) ────────────────
+        // Every canvas interaction runs on Pointer Events (pointerdown/
+        // pointermove/pointerup) so mouse, touch and pen share one code
+        // path. The active gesture's pointer type drives the drag
+        // threshold (touch needs a larger one — a finger wobbles) and
+        // the long-press timers (touch has no modifier keys and no
+        // hover).
+        pointerType: 'mouse',    // pointerType of the active gesture
+        longPressTimer: null,    // pending long-press (multi-select / placement)
+        lastTapBlockId: null,    // touch double-tap → inline edit (bonus)
+        lastTapAt: 0,
+        // Placement mode (touch palette flow): a type picked in the
+        // palette (long-press on the button) is armed; the next tap on
+        // the canvas creates the block there. HTML5 drag-and-drop stays
+        // for the mouse.
+        placementType: null,
+        longPressFired: false,   // the long-press already acted for this press
+        // A touch tap on a palette button was already resolved by the
+        // pointer handlers; the synthesized click that follows must not
+        // add a second block.
+        paletteTapHandled: false,
+        // A palette button pressed by touch, not yet resolved into a tap,
+        // a long-press (placement mode) or a palette drag.
+        palettePending: null,
 
         // ── Drag state ──────────────────────────────────────────
         dragMode: null,          // 'palette' | 'pending' | 'move' | 'resize' | 'marquee' | null
@@ -249,6 +277,24 @@ function editorApp() {
         dropTargetIds: [],    // box ids highlighted as the drop parent during a drag
         charWidth: 0,
         charHeight: 0,
+
+        // ── Mobile layout state (Этап 2, issue #5) ────────────
+        // Which bottom sheet is open on a phone: 'palette' | 'elements' |
+        // 'props' | null (collapsed — tab strip only). The palette/elements
+        // sheets are the same sidebar sheet (both sections, scrolled to the
+        // requested one); 'props' replaces it with the properties sheet.
+        // On md/lg the sidebar always shows both sections and this state is
+        // inert (the CSS gates it by media query). Default: open, so the
+        // palette is reachable without an extra tap (issue #4 behaviour).
+        mobileSheet: 'palette',
+        // Keyboard height in CSS px (from visualViewport; 0 when closed).
+        // Mirrored into the --kb-inset custom property so the fixed sheets
+        // rise above the keyboard instead of hiding behind it.
+        kbInset: 0,
+        // Swipe-down-to-close on the modal header (narrow screens only):
+        // the active gesture and its current downward offset.
+        modalSwipe: null,
+        modalSwipeDy: 0,
 
         async init() {
             // The properties panel body is generated once from the
@@ -298,13 +344,103 @@ function editorApp() {
                 this.refreshRender();
             });
 
-            this._bindGlobalMouseUp();
-            this._bindGlobalMouseMove();
+            this._bindGlobalPointerUp();
+            this._bindGlobalPointerMove();
             this._bindFileDrop();
+            this._bindKeyboardInset();
             this._bindKeys();
             // Defer binding until Alpine.js has updated the DOM via x-html
             this.$nextTick(() => this._bindResizeHandles());
             this.loading = false;
+        },
+
+        // ── Mobile layout (Этап 2, issue #5) ───────────────────
+
+        // "Narrow" = the phone layout applies: a portrait phone (sm) or any
+        // landscape device up to a small tablet (a landscape phone is wider
+        // than sm — 844–915 CSS px — yet still needs overlay sheets). The
+        // condition mirrors the CSS media queries of the mobile block.
+        _isNarrow() {
+            if (typeof window === "undefined" || !window.matchMedia) return false;
+            return window.matchMedia("(max-width: 767px)").matches
+                || window.matchMedia("(max-width: 1023px) and (orientation: landscape)").matches;
+        },
+
+        // Classes driving the bottom-sheet CSS (see the mobile block in
+        // editor.css): exactly one of sheet-palette / sheet-elements /
+        // sheet-props / sheet-none. The Properties sheet needs a selection;
+        // without one it falls back to the sidebar sheet (clearing the
+        // selection closes the props sheet automatically, without touching
+        // the selection paths).
+        get sheetClasses() {
+            let sheet = this.mobileSheet;
+            if (sheet === 'props' && !this.selectedBlock) sheet = 'palette';
+            const cls = {};
+            cls['sheet-' + (sheet || 'none')] = true;
+            return cls;
+        },
+
+        // Tab press: open a sheet, or close it when its tab is pressed again.
+        setMobileSheet(sheet) {
+            this.mobileSheet = this.mobileSheet === sheet ? null : sheet;
+        },
+
+        // A tap on empty canvas dismisses the palette/elements sheet (the
+        // properties sheet is closed by clearing the selection) so a single
+        // tap gives the canvas the whole viewport back.
+        _closeCanvasSheets() {
+            if (this.mobileSheet === 'palette' || this.mobileSheet === 'elements') {
+                this.mobileSheet = null;
+            }
+        },
+
+        // On a phone the properties sheet opens with the selection (the
+        // floating panel has no place to float to) — the palette stays
+        // reachable through the tab strip.
+        _autoOpenPropsSheet() {
+            if (this._isNarrow()) this.mobileSheet = 'props';
+        },
+
+        // ── On-screen keyboard (Этап 2, issue #5) ──────────────
+        // The editor is a fixed-height app shell, so the keyboard shrinks
+        // visualViewport without scrolling the document: the fixed sheets
+        // would sit behind the keyboard. The visible gap is mirrored into
+        // --kb-inset (the sheets' bottom offset) and focused fields inside
+        // a sheet are scrolled into the remaining visible area.
+        _bindKeyboardInset() {
+            if (typeof window === "undefined" || typeof document === "undefined") return;
+
+            const apply = () => {
+                let inset = 0;
+                if (window.visualViewport) {
+                    const vv = window.visualViewport;
+                    const gap = window.innerHeight - (vv.height + vv.offsetTop);
+                    inset = Math.max(0, Math.round(gap));
+                }
+                this.kbInset = inset;
+                document.documentElement.style.setProperty('--kb-inset', inset + 'px');
+            };
+
+            if (window.visualViewport) {
+                window.visualViewport.addEventListener('resize', apply);
+                window.visualViewport.addEventListener('scroll', apply);
+            }
+            window.addEventListener('resize', apply);
+
+            // A focused field inside a sheet (or the inline canvas editor)
+            // is scrolled to the centre of its scroller, which keeps it in
+            // the zone left visible by the keyboard.
+            document.addEventListener('focusin', (e) => {
+                const t = e.target;
+                if (!t || !t.matches || !t.matches('input, textarea, select')) return;
+                apply();
+                if (!this.kbInset) return;
+                try {
+                    t.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                } catch (err) { /* older browsers: no options object */ }
+            });
+
+            apply();
         },
 
         // ── Keyboard shortcuts ─────────────────────────────────
@@ -350,6 +486,10 @@ function editorApp() {
                     if (this.showPropsModal) {
                         e.preventDefault();
                         this.closePropsModal();
+                    } else if (this.placementType) {
+                        // Esc cancels an armed placement mode first
+                        e.preventDefault();
+                        this.cancelPlacement();
                     } else if (!inField) {
                         this.clearSelection();
                     }
@@ -846,19 +986,28 @@ function editorApp() {
             });
         },
 
-        // ── Global mouse-up (catches drops outside canvas) ──────
+        // ── Global pointer-up (catches releases outside the canvas) ──
+        // Pointer Events replace the old mouse listeners (Этап 1, issue
+        // #4): one code path for mouse, touch and pen. pointercancel
+        // (the browser took the gesture — e.g. a scroll under an
+        // un-prevented touch) aborts the drag exactly like a release.
 
-        _bindGlobalMouseUp() {
-            document.addEventListener('mouseup', () => this._onGlobalMouseUp());
+        _bindGlobalPointerUp() {
+            document.addEventListener('pointerup', (e) => this._onGlobalPointerUp(e));
+            document.addEventListener('pointercancel', (e) => this._onGlobalPointerUp(e));
         },
 
-        // ── Global mouse-move (drag continues outside the canvas) ──
+        // ── Global pointer-move (drag continues outside the canvas) ──
         // Bound on document so a move/resize drag keeps tracking when the
-        // cursor leaves the canvas — blocks may be placed past the right
-        // and bottom edge of the visible area.
+        // pointer leaves the canvas — blocks may be placed past the right
+        // and bottom edge of the visible area. A mouse pointer keeps
+        // working without capture; for touch the canvas captures the
+        // pointer on pointerdown (setPointerCapture), which both routes
+        // the events here and stops the browser from firing compatibility
+        // mouse events.
 
-        _bindGlobalMouseMove() {
-            document.addEventListener('mousemove', (e) => this._onGlobalMouseMove(e));
+        _bindGlobalPointerMove() {
+            document.addEventListener('pointermove', (e) => this._onGlobalPointerMove(e));
         },
 
         // ── File drop import (drag a JSON file onto the page) ──
@@ -898,14 +1047,102 @@ function editorApp() {
             });
         },
 
-        _onGlobalMouseMove(e) {
+        _onGlobalPointerMove(e) {
+            // A touch press on a palette button that has not resolved yet:
+            // past the touch threshold it becomes a palette drag (the
+            // finger carries the new block onto the canvas).
+            if (this.palettePending) {
+                const dx = e.clientX - this.palettePending.startX;
+                const dy = e.clientY - this.palettePending.startY;
+                if (Math.hypot(dx, dy) > this._dragThreshold()) {
+                    this._startPaletteTouchDrag();
+                } else {
+                    return;
+                }
+            }
             if (this.modalDrag) {
                 this._moveModalDrag(e);
                 return;
             }
+            if (this.modalSwipe) {
+                this._moveModalSwipe(e);
+                return;
+            }
             if (!this.dragMode) return;
-            this._autoScrollCanvas(e);
-            this.onCanvasMouseMove(e);
+            // Edge auto-scroll is a mouse affordance: a mouse cursor can
+            // hover near the viewport edge indefinitely. A touch finger
+            // does not — and scrolling the container mid-drag shifts the
+            // scroll offset that _pixelToGrid folds into the grid delta,
+            // so the block drifts along the scroll axis (the iPhone-13
+            // landscape touch-drag regression, issue #4). Touch pans are
+            // the canvas scroller's own job (pan-x pan-y at rest).
+            if (this.pointerType !== 'touch') {
+                this._autoScrollCanvas(e);
+            }
+            this.onCanvasPointerMove(e);
+        },
+
+        // Drag threshold in CSS px: a finger wobbles, a mouse does not.
+        // ~10px for touch (issue #4), the historical 3px for mouse/pen.
+        _dragThreshold() {
+            return this.pointerType === 'touch' ? 10 : 3;
+        },
+
+        // Whether a pointer event belongs to a mouse/pen gesture (as opposed
+        // to touch). Falls back to the gesture type recorded at pointerdown
+        // when the event itself carries no pointerType (synthetic events in
+        // the node tests). Mouse/pen drags over a `draggable` element are
+        // HTML5 drag-and-drop — the pointer gesture is cancelled by the
+        // browser, so a `pointercancel` for them is not a release.
+        _isMouseGesture(e) {
+            const t = (e && e.pointerType) || this.pointerType || 'mouse';
+            return t === 'mouse' || t === 'pen';
+        },
+
+        // Long-press duration (ms) for the touch-only gestures: toggle a
+        // block into the multi-selection, arm the palette placement mode.
+        _longPressMs() { return 500; },
+
+        _armLongPress(fn) {
+            this._cancelLongPress();
+            this.longPressTimer = setTimeout(() => {
+                this.longPressTimer = null;
+                fn();
+            }, this._longPressMs());
+        },
+
+        _cancelLongPress() {
+            if (this.longPressTimer) {
+                clearTimeout(this.longPressTimer);
+                this.longPressTimer = null;
+            }
+        },
+
+        // Route the whole gesture to this element regardless of where the
+        // pointer travels (touch especially — without capture the browser
+        // retargets the events and fires compatibility mouse events).
+        _capturePointer(e) {
+            const el = e.currentTarget;
+            if (el && typeof el.setPointerCapture === 'function' && e.pointerId != null) {
+                try { el.setPointerCapture(e.pointerId); } catch (err) { /* not capturable */ }
+            }
+        },
+
+        // DOM-free guard: the pointer helpers run in node tests where
+        // there is no document.
+        _hasDom() {
+            return typeof document !== 'undefined';
+        },
+
+        // touch-action for the duration of a gesture (issue #4): the
+        // canvas is a two-axis scroller at rest (pan-x pan-y in CSS);
+        // while a drag is in flight the browser must not steal the
+        // gesture for scrolling. Set imperatively on pointerdown so the
+        // change lands before the browser commits to a gesture.
+        _setCanvasInteracting(on) {
+            if (!this._hasDom()) return;
+            const container = document.querySelector('.canvas-container');
+            if (container) container.classList.toggle('is-interacting', !!on);
         },
 
         // Edge auto-scroll: while dragging near the canvas edge, scroll the
@@ -936,26 +1173,98 @@ function editorApp() {
             }
         },
 
-        _onGlobalMouseUp() {
+        _onGlobalPointerUp(e) {
+            // A palette press that never became a drag or a long-press:
+            // release = a plain tap → add the block at (1,1) (the click
+            // path; @click does not fire for a touch press on a
+            // draggable button, so the tap is resolved here).
+            if (this.palettePending) {
+                const p = this.palettePending;
+                this._cancelLongPress();
+                this.palettePending = null;
+                // A tap (not cancelled by the browser taking the gesture
+                // for a sidebar scroll) adds the block at (1,1).
+                if (!p.resolved && e && e.type !== 'pointercancel') {
+                    this.paletteTapHandled = true;
+                    this.addBlock(p.type);
+                }
+                return;
+            }
             if (this.modalDrag) {
                 this.modalDrag = null;
                 return;
             }
+            if (this.modalSwipe) {
+                const swiped = this.modalSwipeDy;
+                this.modalSwipe = null;
+                this.modalSwipeDy = 0;
+                if (e && e.type !== 'pointercancel' && swiped >= 64) {
+                    this.closePropsModal();
+                }
+                return;
+            }
             if (!this.dragMode) return;
 
+            // A MOUSE palette drag is an HTML5 drag-and-drop: the browser
+            // fires `pointercancel` immediately after `dragstart` (the
+            // pointer gesture is converted into a DnD operation — Pointer
+            // Events spec). That cancel is NOT a release. Treating it as one
+            // created the block at the cancel point (the palette, clamped to
+            // (0,0)) and cleared dragMode, so the real canvas `drop` bailed
+            // out and the drop coordinates were lost (regression after MR #9,
+            // which moved the global listeners to Pointer Events). The mouse
+            // palette drag is finished by `drop` (creation) and `dragend`
+            // (state); a cancel must leave dragMode live.
+            if (this.dragMode === 'palette' && this._isMouseGesture(e)) {
+                return;
+            }
+
             if (this.dragMode === 'pending') {
-                // Mouse didn't move past the threshold: it's a click, not a drag.
-                if (this.dragSelection) {
+                // The pointer didn't move past the threshold: it's a tap,
+                // not a drag.
+                // Touch double-tap on the same block opens the inline
+                // content editor (the dblclick bonus — browsers do not
+                // reliably synthesize dblclick for a tap on the canvas).
+                // Checked first so it fires whether or not the block was
+                // already selected (the second tap lands inside the
+                // selection bbox).
+                if (this.pointerType === 'touch' && this.pendingBlock &&
+                    this.lastTapBlockId === this.pendingBlock.id &&
+                    Date.now() - this.lastTapAt < 400) {
+                    const tapped = this.pendingBlock;
+                    this.lastTapBlockId = null;
+                    this._clearDragState();
+                    this.startTextEdit(tapped);
+                    return;
+                }
+                if (this.longPressFired) {
+                    // Long-press on touch — the multi-select toggle the
+                    // modifier keys do on a mouse.
+                    if (this.pendingBlock) this.toggleSelect(this.pendingBlock.id);
+                    this.longPressFired = false;
+                } else if (this.dragSelection) {
                     // Pressed inside the existing selection and released
-                    // without moving — keep the selection as-is.
+                    // without moving — keep the selection as-is. Record the
+                    // tap so a second tap on this block is a double-tap.
+                    if (this.pointerType === 'touch' && this.pendingBlock) {
+                        this.lastTapBlockId = this.pendingBlock.id;
+                        this.lastTapAt = Date.now();
+                    }
                 } else if (this.pendingToggle && this.pendingBlock) {
                     // Shift/Ctrl+click on a block → toggle it in the selection
                     this.toggleSelect(this.pendingBlock.id);
                 } else if (this.pendingBlock) {
-                    // Plain click on a block → select it alone
+                    // Plain click on a block → select it alone (the double-
+                    // tap edit was handled above).
+                    this.lastTapBlockId = this.pendingBlock.id;
+                    this.lastTapAt = Date.now();
                     this.selectBlock(this.pendingBlock.id);
                 } else {
+                    this.lastTapBlockId = null;
                     this.clearSelection();
+                    // A tap on empty canvas also dismisses the mobile
+                    // palette/elements sheet (Этап 2, issue #5).
+                    this._closeCanvasSheets();
                 }
                 this._clearDragState();
                 return;
@@ -963,7 +1272,8 @@ function editorApp() {
 
             if (this.dragMode === 'marquee' && this.marquee) {
                 const m = this.marquee;
-                const moved = Math.hypot(m.curX - m.startX, m.curY - m.startY) > 3;
+                const moved = Math.hypot(m.curX - m.startX, m.curY - m.startY)
+                    > this._dragThreshold();
                 if (moved) {
                     const hits = this._marqueeHits().map(b => b.id);
                     if (m.add) {
@@ -977,10 +1287,27 @@ function editorApp() {
                         this.selectedIds = hits;
                     }
                     this._markSelectedPreviews();
+                    if (hits.length) this._autoOpenPropsSheet();
+                } else if (this.placementType) {
+                    // Placement mode (touch palette flow): a tap on the
+                    // canvas drops the armed block type at the tap point.
+                    const type = this.placementType;
+                    this.placementType = null;
+                    const pos = this._contentToGrid(m.startX, m.startY);
+                    this._createBlockAt(type, Math.floor(pos.x), Math.floor(pos.y));
                 } else if (!m.add) {
                     // A plain click on empty canvas clears the selection
                     this.clearSelection();
                 }
+                this._clearDragState();
+                return;
+            }
+
+            // Touch palette drag: the release creates the block where the
+            // finger ended (the mouse equivalent is onCanvasDrop).
+            if (this.dragMode === 'palette' && this.dragType) {
+                const pos = this._pixelToGrid(e.clientX, e.clientY);
+                this._createBlockAt(this.dragType, pos.x, pos.y);
                 this._clearDragState();
                 return;
             }
@@ -1001,6 +1328,8 @@ function editorApp() {
         },
 
         _clearDragState() {
+            this._cancelLongPress();
+            this.longPressFired = false;
             this.dragMode = null;
             this.dragType = null;
             this.dragBlock = null;
@@ -1023,17 +1352,24 @@ function editorApp() {
             // Restore the container clipping released during a group move
             // (on a successful commit the DOM is rebuilt anyway).
             this._restoreClipping();
+            this._setCanvasInteracting(false);
             const sel = document.querySelector('.canvas-container .block-selection');
             if (sel) sel.style.transform = '';
         },
 
         // ── Resize handle binding ───────────────────────────────
+        // The per-block corner handle is a hover affordance for a mouse:
+        // its visibility is pure CSS now (`@media (hover: hover)` shows it
+        // on .block-preview:hover) — the old JS mouseenter/mouseleave
+        // toggling is gone (issue #4). On touch there is no hover, so the
+        // handle is hidden and the resize entry point is the selection
+        // frame's corner handles, which are shown by selection and carry
+        // an enlarged touch target.
 
         _bindResizeHandles() {
             const canvas = document.querySelector('.canvas-container');
             if (!canvas) return;
             const previews = canvas.querySelectorAll('.block-preview');
-            console.log('[editor] Found', previews.length, 'block previews');
             previews.forEach(preview => {
                 const handle = preview.querySelector('.resize-handle');
                 if (!handle) return;
@@ -1041,23 +1377,12 @@ function editorApp() {
                 // Remove old listener by cloning (preserves other listeners)
                 const newHandle = handle.cloneNode(true);
                 handle.parentNode.replaceChild(newHandle, handle);
-                newHandle.addEventListener('mousedown', (e) => this.onResizeHandleMouseDown(e));
-
-                // JS-based hover: toggle .visible class on resize handle.
-                // A selected block shows the selection frame's own handle,
-                // so suppress the hover handle to avoid a double icon.
-                preview.addEventListener('mouseenter', () => {
-                    if (this.selectedIds.includes(preview.dataset.blockId)) return;
-                    newHandle.classList.add('visible');
-                });
-                preview.addEventListener('mouseleave', () => {
-                    newHandle.classList.remove('visible');
-                });
+                newHandle.addEventListener('pointerdown', (e) => this.onResizeHandlePointerDown(e));
             });
         },
 
-        onResizeHandleMouseDown(e) {
-            if (e.button !== 0) return;
+        onResizeHandlePointerDown(e) {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
 
             const blockPreview = e.target.closest('.block-preview');
             if (!blockPreview) return;
@@ -1075,8 +1400,8 @@ function editorApp() {
         // frame is the group's bounding box — the handle resizes the whole
         // group. The dragged corner follows the mouse, the opposite corner
         // stays in place.
-        onSelectionResizeMouseDown(e) {
-            if (e.button !== 0) return;
+        onSelectionResizePointerDown(e) {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
 
             if (!this.selectedBlock) return;
 
@@ -1093,8 +1418,8 @@ function editorApp() {
         // constant, min 1 cell each). The handle itself is the live
         // preview (it slides along the partition line); the ASCII art is
         // re-rendered on commit (mouseup → updateBlock → refreshRender).
-        onGridHandleMouseDown(e) {
-            if (e.button !== 0) return;
+        onGridHandlePointerDown(e) {
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
 
             const b = this.selectedBlock;
             if (!b || b.block_type !== 'grid') return;
@@ -1127,11 +1452,14 @@ function editorApp() {
                 el: handle,
                 // Bound wrappers — the window listeners don't carry the
                 // Alpine component's `this`
-                onMove: (ev) => this._onGridHandleMouseMove(ev),
-                onUp: () => this._onGridHandleMouseUp(),
+                onMove: (ev) => this._onGridHandlePointerMove(ev),
+                onUp: () => this._onGridHandlePointerUp(),
             };
-            window.addEventListener('mousemove', this.gridDrag.onMove);
-            window.addEventListener('mouseup', this.gridDrag.onUp);
+            window.addEventListener('pointermove', this.gridDrag.onMove);
+            window.addEventListener('pointerup', this.gridDrag.onUp);
+            window.addEventListener('pointercancel', this.gridDrag.onUp);
+            this._capturePointer(e);
+            this._setCanvasInteracting(true);
             e.preventDefault();
             e.stopPropagation();
         },
@@ -1143,7 +1471,7 @@ function editorApp() {
             return w;
         },
 
-        _onGridHandleMouseMove: function (e) {
+        _onGridHandlePointerMove: function (e) {
             const d = this.gridDrag;
             if (!d) return;
             // e.clientX/Y are viewport coords — convert to content coords
@@ -1171,14 +1499,16 @@ function editorApp() {
             else d.el.style.top = pos + 'px';
         },
 
-        _onGridHandleMouseUp: function () {
+        _onGridHandlePointerUp: function () {
             const d = this.gridDrag;
             if (d) {
-                window.removeEventListener('mousemove', d.onMove);
-                window.removeEventListener('mouseup', d.onUp);
+                window.removeEventListener('pointermove', d.onMove);
+                window.removeEventListener('pointerup', d.onUp);
+                window.removeEventListener('pointercancel', d.onUp);
             }
             if (!d) return;
             this.gridDrag = null;
+            this._setCanvasInteracting(false);
 
             const changed = d.widths.some((w, i) => w !== d.startWidths[i]);
             if (!changed) return;
@@ -1207,6 +1537,9 @@ function editorApp() {
                 : [block];
             if (!sel.length) return;
 
+            this.pointerType = e.pointerType || 'mouse';
+            this._capturePointer(e);
+            this._setCanvasInteracting(true);
             this.dragMode = 'resize';
             this.dragBlock = sel[0];
             this.resizeGroup = sel.length > 1;
@@ -1258,8 +1591,45 @@ function editorApp() {
             e.stopPropagation();
         },
 
-        // ── Palette drag ────────────────────────────────────────
+        // ── Palette ─────────────────────────────────────────────
+        // Mouse: HTML5 drag-and-drop (dragstart/drop) stays the primary
+        // path. Touch: HTML5 DnD does not fire, so a touch press on a
+        // palette button resolves into one of three gestures (issue #4):
+        //   • release without moving  → tap: add the block at (1,1)
+        //   • move past the threshold  → a palette drag carried onto the
+        //     canvas (the canvas pointermove tracks it; the drop reuses
+        //     the same placement code as the mouse drop)
+        //   • hold ~500ms             → placement mode: the type is armed,
+        //     the next tap on the canvas creates the block there
 
+        onPalettePointerDown(e) {
+            if (e.pointerType === 'mouse') {
+                // Mouse uses @click + HTML5 DnD. Clear any stale touch guard
+                // so a real click is not swallowed on hybrid devices.
+                this.paletteTapHandled = false;
+                return;
+            }
+            const type = e.target.closest('.palette-btn')?.dataset?.blockType;
+            if (!type) return;
+            this.pointerType = e.pointerType;
+            // Every touch outcome (tap → add, drag → place, long-press →
+            // placement mode) sets paletteTapHandled so the synthesized
+            // click that follows the release is swallowed and does not
+            // add the block twice. The mouse path never reaches here, so
+            // its @click keeps working.
+            this.paletteTapHandled = false;
+            this.palettePending = { type, startX: e.clientX, startY: e.clientY, resolved: false };
+            this._armLongPress(() => {
+                // Long-press arms placement mode instead of dragging.
+                if (this.palettePending) this.palettePending.resolved = true;
+                this.palettePending = null;
+                this.paletteTapHandled = true; // placement armed; swallow the click
+                this.setPlacementType(type);
+            });
+        },
+
+        // Mouse HTML5 drag-and-drop (kept as the desktop path — issue #4
+        // replaces the canvas mouse listeners, not the palette DnD).
         onPaletteDragStart(e) {
             this.dragMode = 'palette';
             this.dragType = e.target.closest('.palette-btn')?.dataset?.blockType;
@@ -1285,6 +1655,48 @@ function editorApp() {
             }
         },
 
+        // Begin a touch palette drag (the finger carried the button onto
+        // the canvas). Mirrors onPaletteDragStart for the mouse path.
+        _startPaletteTouchDrag() {
+            if (!this.palettePending) return;
+            this.palettePending.resolved = true;
+            this.dragType = this.palettePending.type;
+            this.palettePending = null;
+            this.paletteTapHandled = true; // the drag places the block; swallow the click
+            this._cancelLongPress();
+            this.dragMode = 'palette';
+            this._setCanvasInteracting(true);
+            const preview = this._ensurePreviewEl();
+            if (preview) {
+                const d = this._blockDefaults(this.dragType);
+                preview.style.width = (d.width * this.charWidth) + 'px';
+                preview.style.height = (d.height * this.charHeight) + 'px';
+                preview.style.display = 'block';
+                this._setPreviewMode('move');
+            }
+        },
+
+        // Palette button click. On mouse this is the "add at (1,1)" path.
+        // On touch the tap was already resolved by the pointer handlers
+        // (a synthesized click follows the release), so it is swallowed
+        // here to avoid adding the block twice.
+        onPaletteClick(type) {
+            if (this.paletteTapHandled) {
+                this.paletteTapHandled = false;
+                return;
+            }
+            this.addBlock(type);
+        },
+
+        // Placement mode: arm/disarm a block type for the next canvas tap.
+        setPlacementType(type) {
+            this.placementType = (this.placementType === type) ? null : (type || null);
+        },
+
+        cancelPlacement() {
+            this.placementType = null;
+        },
+
         onCanvasDragOver(e) {
             if (this.dragMode === 'palette') {
                 e.currentTarget.classList.add('drag-over');
@@ -1308,13 +1720,26 @@ function editorApp() {
         },
 
         // ── Canvas drop (palette → new block) ───────────────────
+        // The mouse HTML5-drop entry point; the actual placement lives in
+        // _createBlockAt, shared with the touch palette drag and the
+        // placement mode (issue #4).
 
-    onCanvasDrop(e) {
+        onCanvasDrop(e) {
             e.preventDefault();
             if (this.dragMode !== 'palette' || !this.dragType) return;
-
             const pos = this._pixelToGrid(e.clientX, e.clientY);
-            const defaults = this._blockDefaults(this.dragType);
+            this._createBlockAt(this.dragType, pos.x, pos.y);
+            this._clearDragState();
+        },
+
+        // Place a new block of `type` whose top-left lands at the grid
+        // point (pos.x, pos.y). Shared by the mouse drop, the touch
+        // palette drag and placement mode. A block dropped into a box
+        // becomes that box's child (relative coords); header/footer/
+        // sidebar snap to the box edge (attached chrome).
+        _createBlockAt(type, gx, gy) {
+            const pos = { x: gx, y: gy };
+            const defaults = this._blockDefaults(type);
             const w = defaults.width;
             const h = defaults.height;
 
@@ -1331,7 +1756,7 @@ function editorApp() {
             const container = this._findDropContainer(cx, cy, null);
 
             const payload = {
-                block_type: this.dragType,
+                block_type: type,
                 width: w,
                 height: h,
                 content: defaults.content,
@@ -1339,7 +1764,7 @@ function editorApp() {
                 order: maxOrder + 1,
             };
             if (container) {
-                if (this.dragType === 'header' && container.block_type === 'box') {
+                if (type === 'header' && container.block_type === 'box') {
                     // Attached header (todo-0007): snap to the top of the
                     // box — y=-1 so the top border is clipped by the box's
                     // top edge (the attach condition), at the full inner
@@ -1348,7 +1773,7 @@ function editorApp() {
                     payload.x = 0;
                     payload.y = -1;
                     payload.width = container.width - 2;
-                } else if (this.dragType === 'footer' && container.block_type === 'box') {
+                } else if (type === 'footer' && container.block_type === 'box') {
                     // Attached footer (todo-0008): snap to the bottom of
                     // the box — y = inner_h − h + 1 so the bottom border
                     // is clipped by the box's bottom edge (the attach
@@ -1358,7 +1783,7 @@ function editorApp() {
                     payload.x = 0;
                     payload.y = container.height - 1 - h;
                     payload.width = container.width - 2;
-                } else if (this.dragType === 'sidebar' && container.block_type === 'box') {
+                } else if (type === 'sidebar' && container.block_type === 'box') {
                     // Attached sidebar (todo-0009): snap to the box's left
                     // or right edge — x = -1 (left) / x = inner_w − w + 1
                     // (right) so the side border is clipped by that edge
@@ -1383,31 +1808,55 @@ function editorApp() {
                 payload.y = pos.y;
             }
 
-            this.store.createBlock(payload).then(block => {
+            return this.store.createBlock(payload).then(block => {
+                block._seq = ++this._seqCounter;
                 this.blocks.push(block);
                 this._reorderBlocks();
                 this.refreshRender();
             });
-
-            this._clearDragState();
         },
 
-        // ── Canvas mouse drag (move existing block) ─────────────
+        // ── Canvas pointer press (select / move / marquee) ──────
+        // The single entry point for mouse, touch and pen (issue #4).
+        // The press is recorded as 'pending'; it resolves on the first
+        // move past the pointer-type threshold (drag) or on release
+        // (tap: select / toggle / long-press toggle / placement drop).
 
-        onCanvasMouseDown(e) {
-            // Only left button
-            if (e.button !== 0) return;
+        onCanvasPointerDown(e) {
+            // Only the primary button for a mouse; touch/pen have no button
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
 
             // Ignore clicks inside the inline content editor
             if (e.target.closest('.block-edit-overlay')) return;
 
             // Ignore clicks on the selection frame icons — the icon sits at the
             // block corner (half outside it), so the cursor maps to a grid cell
-            // outside the block and would clear the selection on mouseup.
+            // outside the block and would clear the selection on release.
             if (e.target.closest('.block-selection')) return;
 
             // Ignore clicks inside the floating properties panel
             if (e.target.closest('.block-props')) return;
+
+            this.pointerType = e.pointerType || 'mouse';
+            this._capturePointer(e);
+            this._setCanvasInteracting(true);
+            // A touch press on the canvas: arm the long-press timer only
+            // over a block (long-press on empty canvas stays a scroll/
+            // marquee gesture, not a selection change).
+            this._cancelLongPress();
+            this.longPressFired = false;
+
+            // Placement mode (touch palette flow): the armed type lands at
+            // the tapped point — no selection/drag on this press.
+            if (this.placementType) {
+                const pos = this._pixelToGrid(e.clientX, e.clientY);
+                const type = this.placementType;
+                this.placementType = null;
+                this._createBlockAt(type, pos.x, pos.y);
+                this._setCanvasInteracting(false);
+                e.preventDefault();
+                return;
+            }
 
             const pos = this._pixelToGrid(e.clientX, e.clientY);
             // The topmost visible block under the cursor (mirrors the
@@ -1444,8 +1893,8 @@ function editorApp() {
             }
 
             if (topmost) {
-                // Pending: becomes a move-drag if the mouse moves past a
-                // threshold, or a select/toggle click if it doesn't.
+                // Pending: becomes a move-drag if the pointer moves past a
+                // threshold, or a select/toggle tap if it doesn't.
                 const r = this._absoluteRect(topmost);
                 this.dragMode = 'pending';
                 this.pendingBlock = topmost;
@@ -1456,6 +1905,13 @@ function editorApp() {
                 this.dragOffsetY = pos.y - r.y;
                 this.dragGridX = r.x;
                 this.dragGridY = r.y;
+                // Touch has no Shift/Ctrl: a long-press on a block toggles
+                // it into the multi-selection (issue #4).
+                if (this.pointerType === 'touch') {
+                    this._armLongPress(() => {
+                        this.longPressFired = true;
+                    });
+                }
                 e.preventDefault();
                 return;
             }
@@ -1469,12 +1925,28 @@ function editorApp() {
             e.preventDefault();
         },
 
-        onCanvasMouseMove(e) {
+        onCanvasPointerMove(e) {
+            // Touch palette drag: track the finger on the canvas — the
+            // preview follows and the drop-target box is highlighted
+            // (mirrors the mouse onCanvasDragOver). The block is created
+            // on release (_onGlobalPointerUp → _createBlockAt).
+            if (this.dragMode === 'palette' && this.dragType) {
+                const pos = this._pixelToGrid(e.clientX, e.clientY);
+                this._showPreview(pos.x, pos.y);
+                const d = this._blockDefaults(this.dragType);
+                const container = this._findDropContainer(
+                    pos.x + d.width / 2, pos.y + d.height / 2, null);
+                this._updateDropTargetHighlight(container ? [container.id] : []);
+                e.preventDefault();
+                return;
+            }
+
             if (this.dragMode === 'marquee' && this.marquee) {
                 const c = this._clientToContent(e.clientX, e.clientY);
                 this.marquee.curX = c.x;
                 this.marquee.curY = c.y;
-                if (Math.hypot(c.x - this.marquee.startX, c.y - this.marquee.startY) > 3) {
+                if (Math.hypot(c.x - this.marquee.startX, c.y - this.marquee.startY)
+                    > this._dragThreshold()) {
                     this._updateMarquee();
                 }
                 e.preventDefault();
@@ -1484,8 +1956,13 @@ function editorApp() {
             if (this.dragMode === 'pending') {
                 const dx = e.clientX - this.dragStartX;
                 const dy = e.clientY - this.dragStartY;
-                if (this.pendingBlock && !this.pendingToggle && Math.hypot(dx, dy) > 3) {
-                    // Mouse moved past the click threshold: start the move-drag
+                // A long-press already acted (touch multi-select): the press
+                // is consumed, no move-drag from it.
+                if (this.longPressFired) return;
+                if (this.pendingBlock && !this.pendingToggle &&
+                    Math.hypot(dx, dy) > this._dragThreshold()) {
+                    // The pointer moved past the click threshold: start the
+                    // move-drag
                     this.dragMode = 'move';
                     this.dragBlock = this.pendingBlock;
 
@@ -1775,23 +2252,38 @@ function editorApp() {
             if (e.target.closest('.block-edit-overlay')) return;
             if (e.target.closest('.block-props')) return;
 
-            // Commit the in-progress edit before switching blocks
-            if (this.editingBlock) {
-                this._commitEdit();
-            }
-
             const pos = this._pixelToGrid(e.clientX, e.clientY);
             // The topmost visible block under the cursor (same rule as
             // the click selection — see _blockAt)
             const block = this._blockAt(pos.x, pos.y);
             if (!block) return;
-            // Lines and grids have no rendered content — don't open the
-            // content editor (todo-0001)
-            if (block.block_type === 'hline' || block.block_type === 'vline'
-                || block.block_type === 'grid') return;
 
-            // Clear move-drag state left over from the preceding mousedowns
+            // Clear move-drag state left over from the preceding presses
             this._clearDragState();
+            this.startTextEdit(block);
+            e.preventDefault();
+        },
+
+        // Whether a block's content is editable inline. Lines and grids
+        // have no rendered content — the content editor stays closed
+        // (todo-0001). Single source for dblclick and the Edit text button.
+        canEditText(block) {
+            if (!block) return false;
+            return block.block_type !== 'hline'
+                && block.block_type !== 'vline'
+                && block.block_type !== 'grid';
+        },
+
+        // Open the inline content editor for a block — the shared path of
+        // the canvas double-click and the properties panel's "Edit text"
+        // button (issue #4: touch has no reliable double-click, so the
+        // button is the primary entry point on mobile).
+        startTextEdit(block) {
+            if (!this.canEditText(block)) return;
+            // Commit the in-progress edit before switching blocks
+            if (this.editingBlock && this.editingBlock !== block) {
+                this._commitEdit();
+            }
             this.editingBlock = block;
             this.editText = block.content || '';
             this.$nextTick(() => {
@@ -1801,7 +2293,12 @@ function editorApp() {
                     ta.select();
                 }
             });
-            e.preventDefault();
+        },
+
+        // The Edit text button: edit the current selection's primary block.
+        editSelectedText() {
+            if (!this.selectedBlock) return;
+            this.startTextEdit(this.selectedBlock);
         },
 
         saveBlockContent() {
@@ -2401,6 +2898,7 @@ function editorApp() {
         selectBlock(blockId) {
             this.selectedIds = [blockId];
             this._markSelectedPreviews();
+            this._autoOpenPropsSheet();
         },
 
         toggleSelect(blockId) {
@@ -2408,11 +2906,15 @@ function editorApp() {
             if (i === -1) this.selectedIds.push(blockId);
             else this.selectedIds.splice(i, 1);
             this._markSelectedPreviews();
+            this._autoOpenPropsSheet();
         },
 
         clearSelection() {
             this.selectedIds = [];
             this._markSelectedPreviews();
+            // The properties sheet needs a selection: with it gone, collapse
+            // the sheet so the canvas owns the viewport again (Этап 2).
+            if (this.mobileSheet === 'props') this.mobileSheet = null;
         },
 
         // Sidebar list item click: plain = select alone,
@@ -2529,6 +3031,10 @@ function editorApp() {
         get propsPanelStyle() {
             const sel = this.selectedBlocks;
             if (!sel.length) return 'display:none';
+            // On a phone the panel is a full-width bottom sheet positioned
+            // entirely by CSS (Этап 2, issue #5) — emitting left/top/width
+            // here would fight the stylesheet.
+            if (this._isNarrow()) return '';
             const pad = 16; // matches .render-wrapper padding
             const container = document.querySelector('.canvas-container');
             const panelW = 264;
@@ -2953,15 +3459,27 @@ function editorApp() {
 
         // ── Modal drag (by the header) ───────────────────────────
 
-        // mousedown on the modal header starts the drag. The × button
-        // doesn't start one (it stays a plain click). preventDefault
-        // stops text selection inside the header.
+        // pointerdown on the modal header starts the drag (mouse and
+        // touch — issue #4). The × button doesn't start one (it stays a
+        // plain click). preventDefault stops text selection inside the
+        // header and the browser's touch scrolling of the header area.
         startModalDrag(e) {
-            if (e.button !== 0) return;
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
             if (e.target.closest('button')) return;
             const dialog = document.querySelector('.props-modal__dialog');
             if (!dialog) return;
             const rect = dialog.getBoundingClientRect();
+            this.pointerType = e.pointerType || 'mouse';
+            this._capturePointer(e);
+            // On a phone the dialog is full-screen — dragging it is
+            // pointless, so a press on the header starts a swipe-down-to-
+            // close gesture instead (Этап 2, issue #5).
+            if (this._isNarrow()) {
+                this.modalSwipe = { startY: e.clientY };
+                this.modalSwipeDy = 0;
+                e.preventDefault();
+                return;
+            }
             this.modalDrag = { dx: e.clientX - rect.left, dy: e.clientY - rect.top };
             e.preventDefault();
         },
@@ -2980,9 +3498,24 @@ function editorApp() {
             };
         },
 
+        // Swipe-down on the header (narrow screens): track the downward
+        // offset; the dialog follows the finger (translateY) so the gesture
+        // is visible. Only the downward component counts — an upward drag
+        // does nothing.
+        _moveModalSwipe(e) {
+            this.modalSwipeDy = Math.max(0, e.clientY - this.modalSwipe.startY);
+        },
+
         // The dialog style: absolute left/top after the first drag
         // (before that — flex centering by the .props-modal container).
+        // During a swipe-down the dialog follows the finger.
         get modalDialogStyle() {
+            if (this.modalSwipe && this.modalSwipeDy > 0) {
+                return { transform: 'translateY(' + this.modalSwipeDy + 'px)' };
+            }
+            // On a phone the dialog is full-screen (CSS); a position left
+            // over from a desktop drag must not fight the stylesheet.
+            if (this._isNarrow()) return {};
             if (!this.modalPos) return {};
             return {
                 position: 'absolute',
@@ -3082,10 +3615,45 @@ function editorApp() {
         // matching block on the canvas without selecting it. Diff-synced so
         // moving between adjacent rows leaves exactly one block outlined.
         _hoverPreviewEl(blockId) {
+            if (!this._hasDom()) return null; // node tests run without a DOM
             const canvas = document.querySelector('.canvas-container');
             return canvas
                 ? canvas.querySelector('.block-preview[data-block-id="' + blockId + '"]')
                 : null;
+        },
+
+        // Row highlight entry points (issue #4): Pointer Events replace
+        // @mouseenter/@mouseleave. A mouse pointer enters/leaves a row as
+        // before; a touch device gets no hover at all — instead a tap on a
+        // row outlines the block for a moment (the touch equivalent of the
+        // hover highlight). Without this, the compatibility mouse events a
+        // tap synthesizes would leave a sticky highlight on the canvas.
+        onRowPointerEnter(e, blockId) {
+            if (e.pointerType !== 'mouse') return;
+            this._clearHoverTimer();
+            this.setHover(blockId);
+        },
+
+        onRowPointerLeave(e, blockId) {
+            if (e.pointerType !== 'mouse') return;
+            this.clearHover(blockId);
+        },
+
+        onRowPointerDown(e, blockId) {
+            if (e.pointerType === 'mouse') return;
+            this.setHover(blockId);
+            this._clearHoverTimer();
+            this.hoverClearTimer = setTimeout(() => {
+                this.hoverClearTimer = null;
+                this.clearHover(blockId);
+            }, 1200);
+        },
+
+        _clearHoverTimer() {
+            if (this.hoverClearTimer) {
+                clearTimeout(this.hoverClearTimer);
+                this.hoverClearTimer = null;
+            }
         },
 
         setHover(blockId) {
@@ -3172,9 +3740,15 @@ function editorApp() {
             await navigator.clipboard.writeText(this.rawText);
             const btn = document.querySelector('.copy-btn');
             if (btn) {
-                const orig = btn.textContent;
-                btn.textContent = 'Copied!';
-                setTimeout(() => btn.textContent = orig, 1500);
+                // The header button carries the icon/label twins (Этап 2):
+                // swap the label span only — overwriting the button's
+                // textContent would destroy the structure and leave the
+                // icon glyph visible on desktop.
+                const label = btn.querySelector('.btn-label');
+                const target = label || btn;
+                const orig = target.textContent;
+                target.textContent = 'Copied!';
+                setTimeout(() => { target.textContent = orig; }, 1500);
             }
         },
 

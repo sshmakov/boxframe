@@ -1,16 +1,50 @@
+/* ── Breakpoint system (Этап 0, issue #3) ─────────────────
+   Единое соглашение по брейкпоинтам для всех мобильных работ (роадмап #2,
+   этапы #4–#7). CSS custom properties недоступны внутри @media, поэтому
+   брейкпоинты зафиксированы здесь как комментарий-соглашение и зеркалятся
+   в @media-блоках этого файла и style.css:
+
+     xs   ≤ 480px            телефон portrait (iPhone SE 375, iPhone 13 390)
+     sm   ≤ 767px            телефон landscape / маленький планшет (Pixel 7 412)
+     md   768–1023px         планшет (iPad 768/810/834)
+     lg   ≥ 1024px           десктоп — отдельных @media-блоков нет
+
+   Новые мобильные правила добавлять только внутрь этих диапазонов;
+   ad-hoc ширины (вроде прежних 800px) не вводить.
+   ─────────────────────────────────────────────────────── */
+
+/* Отступы шапки как переменные: media-запросы меняют только значения,
+   не переопределяя padding целиком (иначе теряется safe-area-надбавка). */
+:root {
+    --header-pad-x: 20px;
+    --header-pad-top: 10px;
+    --header-pad-bottom: 12px;
+}
+
 /* ── Editor root: full-viewport app layout ─────────────── */
+/* 100dvh следует «динамическому» viewport мобильного браузера (URL-бар
+   показан/скрыт), поэтому холст не обрезается под ним. Первая строка —
+   фолбэк для браузеров без поддержки dvh: где понятны обе, выигрывает
+   вторая. */
 .editor-root {
     height: 100vh;
+    height: 100dvh;
     display: flex;
     flex-direction: column;
     overflow: hidden;
 }
 
 /* ── Header ────────────────────────────────────────────── */
+/* Safe-area: при viewport-fit=cover шапка должна обходить вырез/статус-бар
+   на устройств с notch. env() даёт 0 там, где inset'ов нет (десктоп). */
 .editor-header {
     background: var(--bg-card);
     border-bottom: 1px solid var(--border);
-    padding: 10px 20px 12px;
+    padding:
+        calc(var(--header-pad-top) + env(safe-area-inset-top))
+        calc(var(--header-pad-x) + env(safe-area-inset-right))
+        calc(var(--header-pad-bottom) + env(safe-area-inset-bottom))
+        calc(var(--header-pad-x) + env(safe-area-inset-left));
     flex-shrink: 0;
 }
 
@@ -24,6 +58,60 @@
     display: flex;
     align-items: center;
     gap: 8px;
+}
+
+/* Compact header (Этап 2, issue #5): every text button in the header carries
+   an icon twin. On lg/md the label is shown and the icon hidden — the desktop
+   look is unchanged; on small screens the pair flips, so the six actions fit
+   one 44px-high row on a 360–412px viewport instead of wrapping and eating
+   the canvas. The accessible name of the icon-only variant comes from the
+   button's aria-label (kept in the markup, never dropped). */
+.btn-icon { display: none; }
+
+/* ── Mobile panel tabs (Этап 2, issue #5) ──────────────────
+   On lg/md the sidebar is a normal column and the tab strip is not
+   rendered at all (display: none below). On small screens the sidebar
+   becomes a bottom sheet and the strip is its always-visible handle:
+   Palette / Elements / Properties. */
+.mobile-tabs {
+    display: none;
+    gap: 4px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+}
+
+.mobile-tab {
+    flex: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    padding: 6px 4px;
+    border: 1px solid #333;
+    border-radius: 4px;
+    background: #1a1a2e;
+    color: #ccc;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+@media (hover: hover) {
+    .mobile-tab:hover:not(:disabled) {
+        border-color: var(--accent);
+        color: var(--accent);
+    }
+}
+
+.mobile-tab--active {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: rgba(233, 69, 96, 0.12);
+}
+
+.mobile-tab:disabled {
+    opacity: 0.35;
+    cursor: default;
 }
 
 .editor-header__breadcrumb {
@@ -128,11 +216,9 @@
     white-space: nowrap;
 }
 
-.palette-btn:hover {
-    background: #16213e;
-    border-color: #0f3460;
-    color: var(--accent);
-}
+/* Hover affordances live in the `@media (hover: hover)` block at the end
+   of the file (issue #4) — a touch device must not show a "sticky" hover
+   state after a tap. */
 
 .palette-btn[draggable="true"] { cursor: grab; }
 .palette-btn[draggable="true"]:active { cursor: grabbing; }
@@ -156,9 +242,11 @@
     border: 1px solid transparent;
 }
 
-.block-item:hover {
-    background: #16213e;
-    border-color: var(--border);
+@media (hover: hover) {
+    .block-item:hover {
+        background: #16213e;
+        border-color: var(--border);
+    }
 }
 
 .block-item--selected {
@@ -204,9 +292,11 @@
     transition: all 0.15s;
 }
 
-.order-btn:hover:not(:disabled) {
-    color: var(--accent);
-    border-color: var(--accent);
+@media (hover: hover) {
+    .order-btn:hover:not(:disabled) {
+        color: var(--accent);
+        border-color: var(--accent);
+    }
 }
 
 .order-btn:disabled {
@@ -237,6 +327,15 @@
     position: relative;
     width: 100%;
     height: 100%;
+    /* Touch (issue #4): the canvas is a two-axis scroller at rest, so the
+       browser keeps panning it with a finger drag. During a block/marquee
+       drag JS adds .is-interacting → touch-action: none, so the gesture
+       is not stolen for scrolling (see _setCanvasInteracting in editor.js). */
+    touch-action: pan-x pan-y;
+}
+
+.canvas-container.is-interacting {
+    touch-action: none;
 }
 
 .canvas-drag-overlay {
@@ -329,6 +428,12 @@ body.file-drop-active::after {
     position: absolute;
     pointer-events: auto;
     z-index: 10;
+    /* touch-action is NOT inherited, and a block overlay is what sits
+       under the finger when a block is dragged. Without `none` the browser
+       may claim the gesture for panning the canvas and fire pointercancel,
+       so the block would never move (issue #4). The canvas container keeps
+       pan-x pan-y, so empty-canvas panning still works. */
+    touch-action: none;
 }
 
 .block-inner {
@@ -384,7 +489,11 @@ body.file-drop-active::after {
 .block-line--v.block-line--double { border-left: 3px double rgba(136, 136, 170, 0.5); }
 .block-line--v.block-line--none { border-left: 1px dashed rgba(136, 136, 170, 0.3); }
 
-/* Resize handle — bottom-right corner (round dot, shown on hover) */
+/* Resize handle — bottom-right corner (round dot). Shown on hover of the
+   block (issue #4): the old JS mouseenter/mouseleave .visible toggling is
+   gone, the reveal is pure CSS and gated on @media (hover: hover) below,
+   so a touch device never shows it (no hover) and resizes via the
+   selection frame's corner handles instead. */
 .resize-handle {
     position: absolute;
     right: -1px;
@@ -398,11 +507,38 @@ body.file-drop-active::after {
     opacity: 0;
     transition: opacity 0.15s;
     z-index: 20;
+    /* Invisible enlarged hit-zone (issue #4): the visible dot stays 14px
+       but the pseudo-element extends the tappable area to ≥44px without
+       moving the dot. */
+    touch-action: none;
 }
 
+/* Enlarged touch hit-zone (44px) — only on touch/coarse-pointer devices,
+   so a mouse keeps the exact 14px target and never gets a click stolen
+   near a block corner (issue #4: no regressions for the mouse). */
+@media (hover: none), (pointer: coarse) {
+    .resize-handle::before {
+        content: "";
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 44px;
+        height: 44px;
+        transform: translate(-50%, -50%);
+    }
+}
+
+/* Kept for the JS-free reveal path (a selected block's own handle is
+   suppressed by the selection frame's handle). */
 .resize-handle.visible { opacity: 1; }
 
-.resize-handle:hover { background-color: #e94560; }
+@media (hover: hover) {
+    .block-preview:hover .resize-handle { opacity: 1; }
+    /* A selected block shows the selection frame's own corner handles —
+       suppress its hover handle to avoid a double icon (as before). */
+    .block-preview--selected:hover .resize-handle { opacity: 0; }
+    .resize-handle:hover { background-color: #e94560; }
+}
 
 /* ── Selection frame (single-click selection) ───────────── */
 .block-selection {
@@ -434,6 +570,25 @@ body.file-drop-active::after {
     border-radius: 50%;
     pointer-events: auto;
     transition: background-color 0.15s;
+    /* The selection frame's corner handles are the touch resize entry
+       point (issue #4): an invisible pseudo-element enlarges the hit-zone
+       to 44×44 while the visible dot stays 14px. */
+    touch-action: none;
+}
+
+/* Enlarged touch hit-zone (44px) — only on touch/coarse pointers, so a
+   mouse keeps the exact 14px target and a click near a selection corner
+   is never stolen (issue #4: no regressions for the mouse). */
+@media (hover: none), (pointer: coarse) {
+    .sel-resize::before {
+        content: "";
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 44px;
+        height: 44px;
+        transform: translate(-50%, -50%);
+    }
 }
 
 .sel-resize--nw { left: calc(-7px - var(--sel-ox, 0px)); top: calc(-7px - var(--sel-oy, 0px)); cursor: nwse-resize; }
@@ -441,7 +596,9 @@ body.file-drop-active::after {
 .sel-resize--sw { left: calc(-7px - var(--sel-ox, 0px)); bottom: calc(-7px - var(--sel-oy, 0px)); cursor: nesw-resize; }
 .sel-resize--se { right: calc(-7px - var(--sel-ox, 0px)); bottom: calc(-7px - var(--sel-oy, 0px)); cursor: nwse-resize; }
 
-.sel-resize:hover { background-color: #ff6b81; }
+@media (hover: hover) {
+    .sel-resize:hover { background-color: #ff6b81; }
+}
 
 /* Grid partition handles (0067) — one per inner partition of a selected
    grid. A thin hit zone along the whole partition line (transparent) +
@@ -462,12 +619,41 @@ body.file-drop-active::after {
     width: 6px;
     margin-left: -3px;
     cursor: col-resize;
+    /* Enlarge the touch hit-zone across the partition (issue #4): the
+       visible pill stays thin, the pseudo-element widens the tappable
+       strip to 44px centered on the line. */
+    touch-action: none;
 }
 
 .grid-handle--h {
     height: 6px;
     margin-top: -3px;
     cursor: row-resize;
+    touch-action: none;
+}
+
+/* Enlarged touch hit-zone across the partition — only on touch/coarse
+   pointers (issue #4): a mouse keeps the thin 6px strip. */
+@media (hover: none), (pointer: coarse) {
+    .grid-handle--v::before {
+        content: "";
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 50%;
+        width: 44px;
+        transform: translateX(-50%);
+    }
+
+    .grid-handle--h::before {
+        content: "";
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 50%;
+        height: 44px;
+        transform: translateY(-50%);
+    }
 }
 
 .grid-handle::after {
@@ -495,8 +681,10 @@ body.file-drop-active::after {
     margin-left: -7px;
 }
 
-.grid-handle:hover::after,
-.grid-handle:active::after { background-color: #ff6b81; }
+@media (hover: hover) {
+    .grid-handle:hover::after,
+    .grid-handle:active::after { background-color: #ff6b81; }
+}
 
 /* ── Marquee (rubber-band) selection rectangle ─────────── */
 .marquee {
@@ -579,7 +767,9 @@ body.file-drop-active::after {
     padding: 0 2px;
 }
 
-.block-props__close:hover { color: var(--accent); }
+@media (hover: hover) {
+    .block-props__close:hover { color: var(--accent); }
+}
 
 /* The panel body scrolls internally when the open sections exceed the
    max height (the position clamp in propsPanelStyle uses the real panel
@@ -674,7 +864,10 @@ body.file-drop-active::after {
     flex-direction: column;
     width: 440px;
     max-width: calc(100vw - 32px);
+    /* dvh с фолбэком на vh (см. .editor-root): диалог не должен уезжать
+       под URL-бар мобильного браузера */
     max-height: calc(100vh - 64px);
+    max-height: calc(100dvh - 64px);
     background: var(--bg-card);
     border: 1px solid var(--border);
     border-radius: 6px;
@@ -710,7 +903,9 @@ body.file-drop-active::after {
     padding: 0 2px;
 }
 
-.props-modal__close:hover { color: var(--accent); }
+@media (hover: hover) {
+    .props-modal__close:hover { color: var(--accent); }
+}
 
 /* The body scrolls internally when the sections exceed the dialog
    height (all sections open, no collapse) */
@@ -773,13 +968,15 @@ body.file-drop-active::after {
     transition: all 0.15s;
 }
 
-.action-btn:hover {
-    border-color: var(--accent);
-    color: var(--accent);
-}
+@media (hover: hover) {
+    .action-btn:hover {
+        border-color: var(--accent);
+        color: var(--accent);
+    }
 
-.action-btn--danger:hover {
-    background: rgba(233, 69, 96, 0.12);
+    .action-btn--danger:hover {
+        background: rgba(233, 69, 96, 0.12);
+    }
 }
 
 /* Line Style: icon-only buttons showing the box-drawing glyph of the style */
@@ -802,9 +999,11 @@ body.file-drop-active::after {
     transition: all 0.15s;
 }
 
-.style-btn:hover {
-    border-color: var(--accent);
-    color: var(--accent);
+@media (hover: hover) {
+    .style-btn:hover {
+        border-color: var(--accent);
+        color: var(--accent);
+    }
 }
 
 .style-btn--active {
@@ -933,17 +1132,442 @@ body.file-drop-active::after {
     outline: none;
 }
 
-/* ── Responsive ────────────────────────────────────────── */
-@media (max-width: 800px) {
+/* ── Responsive ───────────────────────────────────────────
+   Брейкпоинты — см. соглашение в начале файла (xs ≤480, sm ≤767,
+   md 768–1023). Прежний единый порог 800px заменён на sm (≤767):
+   мобильный каркас (см. ниже, Этап 2) остаётся у телефонов, планшет
+   portrait (768+) получает десктопную раскладку.
+
+   Мобильный каркас (Этап 2, issue #5) заводится на двух условиях:
+     · sm portrait  — телефон в портрете;
+     · landscape ≤1023 — телефон/малый планшет в ландшафте (у iPhone 13
+       landscape 844 CSS px — шире sm, но это всё ещё телефон: панель
+       обязана быть overlay, а не колонкой, съедающей холст).
+   Правила, которые baseline-тесты фиксируют именно на «голом» sm
+   (min-height 44px, font-size 16px), остаются в plain-блоке ≤767 — они
+   продублированы на (hover: none)/(pointer: coarse) ниже.
+   ─────────────────────────────────────────────────────── */
+
+/* sm: телефон portrait — холст на всю ширину, панели как bottom-sheet */
+@media (max-width: 767px) {
     .editor-body {
         grid-template-columns: 1fr;
-        grid-template-rows: auto 1fr;
+        grid-template-rows: 1fr;
+        overflow: hidden;
+    }
+    /* Кнопки шапки на узком экране переносятся — иначе ряд кнопок
+       распирает документ по горизонтали (baseline: нет горизонтального
+       переполнения). */
+    .editor-header__top {
+        flex-wrap: wrap;
+        gap: 8px;
+    }
+    .editor-header__actions {
+        flex-wrap: wrap;
+    }
+    .editor-header__breadcrumb {
+        flex-wrap: wrap;
+    }
+}
+
+/* xs: маленький телефон (iPhone SE) — компактнее отступы шапки */
+@media (max-width: 480px) {
+    :root {
+        --header-pad-x: 12px;
+        --header-pad-top: 8px;
+        --header-pad-bottom: 10px;
+    }
+    .editor-components,
+    .editor-elements {
+        padding: 12px;
+    }
+}
+
+/* md: планшет — десктопная раскладка, чуть компактнее отступы шапки */
+@media (min-width: 768px) and (max-width: 1023px) {
+    :root {
+        --header-pad-x: 16px;
+    }
+}
+
+/* ── Этап 2 — компоновка на малых экранах (issue #5) ──────
+   Мобильный каркас: сайдбар больше не колонка, отъедающая холст, а
+   bottom-sheet с полосой табов (Palette / Elements / Properties);
+   плавающая панель свойств превращается в bottom-sheet на всю ширину;
+   модалка всех свойств — полноэкранная одноколоночная, закрывается тапом
+   по затемнению и свайпом вниз. Холст занимает весь viewport под хедером,
+   панели его только перекрывают (overlay) и клампятся по высоте, чтобы
+   холст оставался видимым ≥ 60% вьюпорта.
+
+   Компактный хедер: текстовые подписи кнопок меняются на иконки
+   (доступное имя — aria-label в разметке), breadcrumb свёрнут к имени
+   макета. Клавиатура: листы поднимаются над ней (--kb-inset ставит JS из
+   visualViewport). ───────────────────────────────────────────────── */
+
+/* Полоса табов — постоянный «хендл»bottom-sheet'а. */
+:root {
+    --mobile-tabbar-h: 52px;
+}
+
+@media (max-width: 767px), (max-width: 1023px) and (orientation: landscape) {
+    /* Компактный хедер: иконки вместо подписей (доступное имя —
+       aria-label), breadcrumb свёрнут (полный путь остаётся в DOM для
+       скринридеров и десктопа). */
+    .btn-icon { display: inline; }
+    .btn-label { display: none; }
+    .breadcrumb__path { display: none; }
+    .editor-header__breadcrumb { margin-top: 4px; font-size: 12px; }
+    .editor-header__actions { gap: 6px; }
+
+    /* Холст — единственный поток; панели поверх него. */
+    .editor-body {
+        grid-template-columns: 1fr;
+        grid-template-rows: 1fr;
+        overflow: hidden;
+    }
+
+    /* Сайдбар → bottom-sheet: палитра и список элементов — один
+       скроллируемый лист (как на десктопе, но поверх холста и с клампом
+       по высоте), полоса табов — его постоянный хендл. Открытие листа
+       свойств прячет этот лист целиком (см. .sheet-props ниже). */
+    .editor-sidebar {
+        position: fixed;
+        left: 0;
+        right: 0;
+        bottom: calc(var(--kb-inset, 0px) + env(safe-area-inset-bottom));
+        z-index: 240;
+        border-right: none;
+        border-top: 1px solid var(--border);
+        box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.45);
+        /* Холст при открытом листе остаётся видимым ≥ 60% вьюпорта
+           (критерий приёмки #5): лист клампится 38dvh (2% запас на
+           скругления/погрешность dvh). */
+        max-height: min(38dvh, 420px);
+        padding-bottom: 0;
         overflow-y: auto;
     }
-    .editor-sidebar {
+    /* Полоса табов — первый ребёнок листа и sticky: при скролле секций
+       она остаётся сверху, а нижняя safe-area (home indicator) уходит в
+       её отступ (лист — последний элемент у нижнего края). */
+    .mobile-tabs {
+        display: flex;
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: var(--bg-card);
+        min-height: var(--mobile-tabbar-h);
+        padding-bottom: calc(6px + env(safe-area-inset-bottom));
+    }
+    /* Секции берут естественную высоту (скролл — у всего листа),
+       иначе flex:1 у .editor-elements схлопнул бы её в ноль. */
+    .editor-components,
+    .editor-elements {
+        overflow: visible;
+        flex: 0 0 auto;
+    }
+    /* Табы «Palette»/«Elements» — один и тот же лист (обе секции, скролл
+       внутри): таб подсвечивается и подскроллит к своей секции.
+       sheet-none — лист свёрнут, остаётся полоса табов (хендл), холст на
+       весь viewport; тап по пустому холсту сворачивает лист. */
+    .editor-root.sheet-none .editor-components,
+    .editor-root.sheet-none .editor-elements {
+        display: none;
+    }
+    /* Открыт лист свойств: секции сайдбара скрыты (два листа съедают
+       холст), полоса табов остаётся постоянным хендлом — лист свойств
+       садится над ней, так что палитра/элементы доступны в один тап. */
+    .editor-root.sheet-props .editor-components,
+    .editor-root.sheet-props .editor-elements {
+        display: none;
+    }
+
+    /* Панель свойств → bottom-sheet на всю ширину. left/top/width из
+       propsPanelStyle на узких экранах не выдаются (JS), позиционирует
+       CSS; bottom — над полосой табов и над клавиатурой (--kb-inset из
+       visualViewport). */
+    .block-props {
+        position: fixed;
+        left: 0;
+        right: 0;
+        width: auto;
+        bottom: calc(var(--kb-inset, 0px) + var(--mobile-tabbar-h)
+                     + env(safe-area-inset-bottom));
+        z-index: 250;
+        border-radius: 12px 12px 0 0;
+        border-left: none;
         border-right: none;
-        border-bottom: 1px solid var(--border);
-        max-height: 45vh;
+        border-bottom: none;
+        display: flex;
+        flex-direction: column;
+        /* Холст при открытом листе свойств остаётся видимым ≥ 60%
+           вьюпорта (критерий приёмки #5) — отсюда жёсткий кламп. */
+        max-height: min(26dvh, 280px);
+    }
+    .editor-root:not(.sheet-props) .block-props {
+        display: none;
+    }
+    /* Тело листа скроллится вместо фиксированных 400px (выше видимой
+       области холста в ландшафте телефона). */
+    .block-props__body {
+        max-height: none;
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-y: auto;
+    }
+    .block-props__actions {
+        flex-wrap: wrap;
+        margin: 8px 8px 0;
+    }
+
+    /* Модалка всех свойств на телефоне: во всю ширину, прижата к низу
+       (bottom sheet), одноколоночная; закрывается тапом по затемнению
+       (overlay ловит клики) и свайпом вниз по шапке. Высота — по
+       содержимому с клампом почти во весь viewport, поэтому для коротких
+       блоков над листом остаётся полоса затемнения (её тап закрывает). */
+    .props-modal {
+        pointer-events: auto;
+        align-items: flex-end;
+    }
+    .props-modal__overlay {
+        pointer-events: auto;
+    }
+    /* 96px viewport-остатка сверху: затемнённая полоса остаётся тапабельной
+       (тап по ней закрывает) и холст виден — «полноэкранный» вариант
+       (100dvh) накрыл бы overlay целиком и закрыл оба пути выхода, кроме ×. */
+    .props-modal__dialog {
+        width: 100%;
+        max-width: 100vw;
+        max-height: calc(100vh - 96px);
+        max-height: calc(100dvh - 96px - var(--kb-inset, 0px));
+        border-radius: 12px 12px 0 0;
+        border-left: none;
+        border-right: none;
+        border-bottom: none;
+    }
+    /* Шапка — хендл свайпа вниз (touch-action: none — жест не должен
+       уйти в прокрутку страницы/листа). */
+    .props-modal__head {
+        cursor: default;
+        touch-action: none;
+    }
+    .props-section__body {
+        grid-template-columns: 1fr;
+    }
+    /* Геометрия остаётся трёхколоночной: X/Y/W/H/Order — короткие числа,
+       в одну колонку лист модалки стал бы нескончаемым. */
+    .props-section__body--3col {
+        grid-template-columns: repeat(3, 1fr);
+    }
+    .align-row {
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+}
+
+/* Landscape на телефоне: листы — боковые выдвижные панели, а не
+   нижние: по высоте в ландшафте почти ничего не остаётся. */
+@media (max-width: 1023px) and (orientation: landscape) {
+    .editor-sidebar {
+        top: 0;
+        right: 0;
+        left: auto;
+        bottom: 0;
+        max-height: none;
+        /* Drawer не съедает холст: 300px максимум, а на узком ландшафте
+           — 38vw (холст остаётся ≥ 60% ширины, критерий приёмки #5). */
+        width: min(300px, 38vw);
+        border-top: none;
+        border-left: 1px solid var(--border);
+        padding-bottom: env(safe-area-inset-bottom);
+    }
+    .block-props {
+        top: 0;
+        right: 0;
+        left: auto;
+        bottom: 0;
+        width: min(300px, 38vw);
+        max-height: none;
+        border-radius: 0;
+        border-left: 1px solid var(--border);
+        border-bottom: none;
+    }
+    /* В ландшафте у модалки сохраняется верхний зазор (см. основной
+       мобильный блок): затемнённая полоса сверху остаётся тапабельной
+       (тап закрывает). max-height: 100dvh накрыл бы overlay целиком. */
+}
+
+/* ── Touch input (Этап 1, issue #4) ───────────────────────
+   1. Hover-аффордансы — только на устройствах с настоящим hover
+      (`@media (hover: hover)`). На тач-экране :hover «залипает» после
+      тапа, поэтому hover-подсветка списка элементов, палитры, кнопок и
+      ручек ресайза там не показывается.
+   2. Touch-цели ≥ 44×44px: у мелких контролов невидимая расширенная
+      хит-зона (псевдоэлемент с отрицательным inset / фиксированный
+      квадрат 44px), у кнопок палитры и .btn-sm — min-height на малых
+      экранах.
+   3. Поля ввода на малых экранах — font-size 16px: iOS Safari
+      автоматически зумит страницу при фокусе поля с шрифтом < 16px.
+   ──────────────────────────────────────────────────────── */
+
+/* Hover-only affordances (the rules moved out of the base flow above). */
+@media (hover: hover) {
+    .palette-btn:hover {
+        background: #16213e;
+        border-color: #0f3460;
+        color: var(--accent);
+    }
+}
+
+/* Enlarged invisible hit-zones for the small controls (issue #4). The
+   visible glyph stays its original size; the pseudo-element grows the
+   tappable box to ≥44px. */
+.order-btn,
+.delete-block,
+.block-props__close,
+.props-modal__close {
+    position: relative;
+}
+
+/* The panel/modal close buttons are isolated (no clickable neighbour),
+   so a plain 44px zone is safe at every width. */
+.block-props__close::before,
+.props-modal__close::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+}
+
+/* The element-list row (↓ ↑ ×) is different: three ~16px controls sit
+   ~18px apart, so a 44px square per control physically covers its
+   neighbours' centres. On a mouse that is a bug — a click aimed at ↓
+   landed on the ↑ zone ("↑ intercepts pointer events", the desktop
+   move-order e2e regression of this branch), and no z-index fixes it
+   because equal-z-index zones resolve by DOM order. The enlarged zones
+   are therefore gated to coarse pointers (touch): a finger needs them,
+   and the touch e2e never click-targets these neighbours, while a mouse
+   keeps the exact small buttons and never gets a neighbour's click
+   stolen. */
+@media (hover: none), (pointer: coarse) {
+    .order-btn::before,
+    .delete-block::before {
+        content: "";
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 44px;
+        height: 44px;
+        transform: translate(-50%, -50%);
+    }
+}
+
+/* Placement mode (touch palette flow): the armed type is highlighted and
+   a hint strip explains the next tap. */
+.placement-hint {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 8px;
+    padding: 6px 8px;
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+    background: rgba(233, 69, 96, 0.12);
+    color: var(--accent);
+    font-size: 11px;
+}
+
+.placement-hint__cancel {
+    background: none;
+    border: none;
+    color: var(--accent);
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+    padding: 0 2px;
+    position: relative;
+}
+
+.placement-hint__cancel::before {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 44px;
+    height: 44px;
+    transform: translate(-50%, -50%);
+}
+
+.palette-btn--armed {
+    border-color: var(--accent);
+    color: var(--accent);
+    background: rgba(233, 69, 96, 0.12);
+}
+
+/* Touch targets ≥44px on small screens (xs/sm) for the palette and the
+   header buttons — the pointer hit-zones above cover the canvas handles
+   and the row action buttons at every width. */
+@media (max-width: 767px) {
+    .palette-btn {
+        min-height: 44px;
+    }
+    .mobile-tab {
+        min-height: 44px;
+    }
+    .btn-sm {
+        min-height: 44px;
+    }
+    .action-btn {
+        min-height: 44px;
+    }
+    .style-btn {
+        min-height: 44px;
+    }
+    .block-item {
+        min-height: 44px;
+    }
+    .dropdown__item {
+        min-height: 44px;
+    }
+
+    /* iOS auto-zoom guard: a focused field with font-size < 16px zooms
+       the page. Every text/number/select control in the editor reaches
+       16px on small screens. */
+    .prop input,
+    .prop select,
+    .prop textarea,
+    .prop--inline input,
+    .block-edit-overlay textarea {
+        font-size: 16px;
+    }
+}
+
+/* The same guarantees keyed on the INPUT MODALITY, not the viewport
+   width. A landscape phone (iPhone 13 / Pixel 7 → 844–915 CSS px) is
+   wider than the sm breakpoint, so the width-keyed block above never
+   applies there — yet the device is still touch: its targets must reach
+   44px and its fields 16px (issue #4: the landscape e2e profiles caught
+   exactly this — palette buttons stayed 28px and fields 12px). Coarse
+   pointers are the real signal for "finger input". */
+@media (hover: none), (pointer: coarse) {
+    .palette-btn,
+    .btn-sm,
+    .action-btn,
+    .style-btn,
+    .block-item,
+    .dropdown__item,
+    .mobile-tab {
+        min-height: 44px;
+    }
+    .prop input,
+    .prop select,
+    .prop textarea,
+    .prop--inline input,
+    .block-edit-overlay textarea {
+        font-size: 16px;
     }
 }
 

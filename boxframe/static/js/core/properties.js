@@ -431,6 +431,7 @@
               <input type="number" :min="row.prop.min != null ? row.prop.min : 0"
                      :value="propValue(row.prop.key)"
                      :placeholder="isMixedProp(row.prop.key) ? '—' : ''"
+                     inputmode="numeric"
                      @change="onPropNumber(row.prop, $event)">
             </label>
           </template>

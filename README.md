@@ -155,7 +155,8 @@ pytest tests/ --ignore=tests/e2e -v
 node --test "tests/js/*.js"
 
 # E2E-тесты: нужен запущенный сервер на :8000, запускать отдельной
-# командой (playwright sync API конфликтует с pytest-asyncio в одном процессе):
+# командой (playwright sync API конфликтует с pytest-asyncio в одном процессе).
+# Включают мобильные профили (iPhone 13 / Pixel 7, portrait + landscape):
 playwright install chromium
 uvicorn boxframe.main:app --port 8000   # в отдельном терминале
 pytest tests/e2e/ -v
@@ -322,7 +323,8 @@ pytest tests/ --ignore=tests/e2e -v
 node --test "tests/js/*.js"
 
 # E2E tests: require a running server on :8000, run as a separate
-# command (playwright sync API conflicts with pytest-asyncio in one process):
+# command (playwright sync API conflicts with pytest-asyncio in one process).
+# They include mobile profiles (iPhone 13 / Pixel 7, portrait + landscape):
 playwright install chromium
 uvicorn boxframe.main:app --port 8000   # in a separate terminal
 pytest tests/e2e/ -v

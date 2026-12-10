@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>boxframe — static editor</title>
     <link rel="icon" href="../icons/favicon.ico" sizes="any">
     <link rel="icon" type="image/svg+xml" href="../icons/favicon.svg">
@@ -13,7 +13,7 @@
 <!-- Alpine auto-calls state.init() (x-data lifecycle) — no x-init: an
      explicit x-init="init()" would run init() twice (double keydown
      listeners, double fetches) -->
-<div x-data="editorApp()" class="editor-root">
+<div x-data="editorApp()" :class="sheetClasses" class="editor-root">
 
     <!-- Hidden file input for layout import (opened by the Import button) -->
     <input type="file" x-ref="importFile" class="import-file-input"
@@ -42,12 +42,18 @@
         <div class="editor-header__top">
             <span class="logo">boxframe</span>
             <div class="editor-header__actions">
+                <!-- Each text button carries an icon twin (btn-icon) that is
+                     shown only on small screens, where the label is hidden
+                     (Этап 2, issue #5: compact header). The accessible name
+                     comes from aria-label, so the icon-only variant stays
+                     announced by screen readers. -->
                 <button class="btn btn-sm import-btn" @click="$refs.importFile.click()"
-                        title="Import a layout from a JSON file">Import</button>
+                        title="Import a layout from a JSON file" aria-label="Import"><span class="btn-icon" aria-hidden="true">📥</span><span class="btn-label">Import</span></button>
                 <button class="btn btn-sm ascii-import-btn" @click="asciiImportOpen = true"
                         title="Import blocks from ASCII pseudographics">Import ASCII</button>
                 <div class="dropdown" x-data="{ open: false }" @click.outside="open = false">
-                    <button class="btn btn-sm" @click="open = !open">Export...</button>
+                    <button class="btn btn-sm export-btn" @click="open = !open"
+                            aria-label="Export"><span class="btn-icon" aria-hidden="true">📤</span><span class="btn-label">Export...</span></button>
                     <div class="dropdown__menu" x-show="open" x-cloak>
                         <button class="dropdown__item" @click="exportAs('json'); open = false">📋 JSON</button>
                         <button class="dropdown__item" @click="exportAs('markdown'); open = false">📝 Markdown</button>
@@ -58,15 +64,22 @@
                         title="Undo (Ctrl+Z)">↶</button>
                 <button class="btn btn-sm redo-btn" @click="redo()" :disabled="redoCount === 0"
                         title="Redo (Ctrl+Shift+Z)">↷</button>
-                <button class="btn btn-sm copy-btn" @click="copyRaw()">Copy</button>
+                <button class="btn btn-sm copy-btn" @click="copyRaw()"
+                        aria-label="Copy layout as text"><span class="btn-icon" aria-hidden="true">⧉</span><span class="btn-label">Copy</span></button>
                 <button class="btn btn-sm clear-layout-btn" x-show="blocks.length > 0" x-cloak
-                        @click="clearLayout()" title="Remove all blocks (asks for confirmation)">Clear</button>
+                        @click="clearLayout()" title="Remove all blocks (asks for confirmation)"
+                        aria-label="Clear layout"><span class="btn-icon" aria-hidden="true">🗑</span><span class="btn-label">Clear</span></button>
             </div>
         </div>
         <nav class="editor-header__breadcrumb">
+            <!-- На малых экранах второстепенная часть свёрнута (CSS:
+                 .breadcrumb__path display:none), остаётся только имя —
+                 компактный хедер (Этап 2, issue #5). -->
             <span class="current">static editor</span>
-            <span class="sep">—</span>
-            <span>no backend, layout is saved in your browser (localStorage)</span>
+            <span class="breadcrumb__path">
+                <span class="sep">—</span>
+                <span>no backend, layout is saved in your browser (localStorage)</span>
+            </span>
         </nav>
     </header>
 
@@ -74,17 +87,48 @@
     <div class="editor-body">
         <!-- Sidebar -->
         <aside class="editor-sidebar">
+            <!-- Mobile bottom-sheet tabs (Этап 2, issue #5). Hidden on
+                 md/lg (display:none); on a phone the sidebar is a bottom
+                 sheet and this strip is its always-visible handle. The
+                 Properties tab is disabled with no selection. -->
+            <div class="mobile-tabs" role="tablist" aria-label="Editor panels">
+                <button class="mobile-tab mobile-tab--palette" role="tab"
+                        :class="{ 'mobile-tab--active': mobileSheet === 'palette' }"
+                        :aria-selected="mobileSheet === 'palette'"
+                        @click="setMobileSheet('palette')"
+                        title="Show the component palette" aria-label="Palette">▦ Palette</button>
+                <button class="mobile-tab mobile-tab--elements" role="tab"
+                        :class="{ 'mobile-tab--active': mobileSheet === 'elements' }"
+                        :aria-selected="mobileSheet === 'elements'"
+                        @click="setMobileSheet('elements')"
+                        title="Show the element list" aria-label="Elements">☰ Elements</button>
+                <button class="mobile-tab mobile-tab--props" role="tab"
+                        :class="{ 'mobile-tab--active': mobileSheet === 'props' }"
+                        :aria-selected="mobileSheet === 'props'"
+                        :disabled="!selectedBlock"
+                        @click="setMobileSheet('props')"
+                        title="Show the properties of the selected block" aria-label="Properties">⚙ Properties</button>
+            </div>
             <div class="editor-components">
                 <div class="section-title">Components</div>
+                <!-- Placement mode (touch, issue #4): the armed type is
+                     highlighted; a tap on the canvas drops it there. -->
+                <div class="placement-hint" x-show="placementType" x-cloak>
+                    <span x-text="'Tap the canvas to place: ' + placementType"></span>
+                    <button class="placement-hint__cancel" @click="cancelPlacement()"
+                            title="Cancel placement (Esc)">×</button>
+                </div>
                 <div class="palette-grid">
                     <template x-for="type in blockTypes" :key="type">
                         <button class="palette-btn"
-                                @click="addBlock(type)"
+                                :class="{ 'palette-btn--armed': placementType === type }"
+                                @click="onPaletteClick(type)"
+                                @pointerdown="onPalettePointerDown($event)"
                                 @dragstart="onPaletteDragStart($event)"
                                 @dragend="onPaletteDragEnd($event)"
                                 :data-block-type="type"
                                 draggable="true"
-                                :title="'Drag to canvas or click to add at (1,1)'">
+                                :title="'Drag to canvas or click to add at (1,1); long-press to place by tap'">
                             <span x-text="type"></span>
                         </button>
                     </template>
@@ -100,17 +144,18 @@
                              :style="'padding-left:' + (8 + block._depth * 16) + 'px'"
                              :data-coords="block.x + ',' + block.y"
                              @click="onListItemClick($event, block.id)"
-                             @mouseenter="setHover(block.id)"
-                             @mouseleave="clearHover(block.id)"
+                             @pointerenter="onRowPointerEnter($event, block.id)"
+                             @pointerleave="onRowPointerLeave($event, block.id)"
+                             @pointerdown="onRowPointerDown($event, block.id)"
                              :title="'Shift/Ctrl+click — add to selection | (' + block.x + ',' + block.y + ') z#' + block.order">
                             <span class="block-item__info">
                                 <span class="block-item__tree" x-text="block._isContainer ? '▾' : (block._depth > 0 ? '·' : '')"></span>
                                 <strong x-text="block.block_type"></strong>
                             </span>
                             <span class="block-actions">
-                                <button class="order-btn" @click.stop="moveBlockOrder(block.id, -1)" :disabled="!canMoveDown(block.id)" title="Move down (lower z-index)">↓</button>
-                                <button class="order-btn" @click.stop="moveBlockOrder(block.id, 1)" :disabled="!canMoveUp(block.id)" title="Move up (higher z-index)">↑</button>
-                                <button class="delete-block" @click.stop="deleteBlock(block.id)" title="Delete">×</button>
+                                <button class="order-btn" @click.stop="moveBlockOrder(block.id, -1)" :disabled="!canMoveDown(block.id)" aria-label="Move down (lower z-index)" title="Move down (lower z-index)">↓</button>
+                                <button class="order-btn" @click.stop="moveBlockOrder(block.id, 1)" :disabled="!canMoveUp(block.id)" aria-label="Move up (higher z-index)" title="Move up (higher z-index)">↑</button>
+                                <button class="delete-block" @click.stop="deleteBlock(block.id)" aria-label="Delete" title="Delete">×</button>
                             </span>
                         </div>
                     </template>
@@ -126,7 +171,7 @@
                  @dragover.prevent="onCanvasDragOver($event)"
                  @dragleave="onCanvasDragLeave($event)"
                  @drop="onCanvasDrop($event)"
-                 @mousedown="onCanvasMouseDown($event)"
+                 @pointerdown="onCanvasPointerDown($event)"
                  @dblclick="onCanvasDblClick($event)">
                 <div class="canvas-drag-overlay"></div>
                 <div x-html="htmlPreview"></div>
@@ -138,13 +183,13 @@
                      :style="selectionStyle">
                     <div class="block-selection__frame"></div>
                     <div class="sel-resize sel-resize--nw" data-corner="nw"
-                         @mousedown="onSelectionResizeMouseDown($event)" title="Drag to resize"></div>
+                         @pointerdown="onSelectionResizePointerDown($event)" title="Drag to resize"></div>
                     <div class="sel-resize sel-resize--ne" data-corner="ne"
-                         @mousedown="onSelectionResizeMouseDown($event)" title="Drag to resize"></div>
+                         @pointerdown="onSelectionResizePointerDown($event)" title="Drag to resize"></div>
                     <div class="sel-resize sel-resize--sw" data-corner="sw"
-                         @mousedown="onSelectionResizeMouseDown($event)" title="Drag to resize"></div>
+                         @pointerdown="onSelectionResizePointerDown($event)" title="Drag to resize"></div>
                     <div class="sel-resize sel-resize--se" data-corner="se"
-                         @mousedown="onSelectionResizeMouseDown($event)" title="Drag to resize"></div>
+                         @pointerdown="onSelectionResizePointerDown($event)" title="Drag to resize"></div>
                     <!-- Grid (0067): handles on the inner partitions — a
                          single grid selection only; dragging a handle
                          resizes the adjacent column/row -->
@@ -154,14 +199,14 @@
                                 <div class="grid-handle grid-handle--v"
                                      :style="`left:${h.left}px;top:${h.top}px;height:${h.height}px;`"
                                      :data-axis="'v'" :data-index="h.i"
-                                     @mousedown="onGridHandleMouseDown($event)"
+                                     @pointerdown="onGridHandlePointerDown($event)"
                                      title="Drag to resize the column"></div>
                             </template>
                             <template x-for="h in gridHandles.h" :key="'gh' + h.j">
                                 <div class="grid-handle grid-handle--h"
                                      :style="`left:${h.left}px;top:${h.top}px;width:${h.width}px;`"
                                      :data-axis="'h'" :data-index="h.j"
-                                     @mousedown="onGridHandleMouseDown($event)"
+                                     @pointerdown="onGridHandlePointerDown($event)"
                                      title="Drag to resize the row"></div>
                             </template>
                         </div>
@@ -191,6 +236,9 @@
                         <button class="action-btn action-btn--danger"
                                 @click="deleteSelection()"
                                 title="Delete selected block(s) (Del)">✕ Delete</button>
+                        <button class="action-btn edit-text-btn" @click="editSelectedText()"
+                                :disabled="!canEditText(selectedBlock)"
+                                title="Edit the block text (double-click on the canvas)">✎ Edit text</button>
                         <button class="action-btn props-modal-btn" @click="openPropsModal()"
                                 title="Open all properties (Esc to close)">⚙ Properties</button>
                     </div>
@@ -221,10 +269,14 @@
          modal hides. -->
     <div class="props-modal" x-show="showPropsModal && selectedBlock && !editingBlock"
          x-cloak x-effect="if (!selectedBlock) showPropsModal = false">
-        <div class="props-modal__overlay"></div>
+        <!-- On a phone the overlay is clickable (CSS re-enables
+             pointer-events) and tapping it closes the modal (Этап 2,
+             issue #5). On desktop the container stays pointer-events:none
+             so this handler never fires there. -->
+        <div class="props-modal__overlay" @click="closePropsModal()"></div>
         <div class="props-modal__dialog" role="dialog" aria-modal="true"
              :style="modalDialogStyle">
-            <div class="props-modal__head" @mousedown="startModalDrag($event)">
+            <div class="props-modal__head" @pointerdown="startModalDrag($event)">
                 <span class="props-modal__type" x-text="panelTitle"></span>
                 <button class="props-modal__close" x-ref="propsModalClose"
                         @click="closePropsModal()"
