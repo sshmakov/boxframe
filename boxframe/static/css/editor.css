@@ -19,6 +19,28 @@
     --header-pad-x: 20px;
     --header-pad-top: 10px;
     --header-pad-bottom: 12px;
+    /* Гарнитура псевдографики. Веб-шрифт JetBrains Mono подключается ниже
+       (@font-face) и гарантирует, что box-drawing U+2500–U+257F и block
+       elements U+2580–U+259F рисуются непрерывной линией на мобильных
+       браузерах, где системный monospace не покрывает эти диапазоны.
+       Фолбэки метрически совместимы (advance 0.6em), поэтому при загрузке
+       шрифта (FOUT) сетка холста не «прыгает» и замеры charWidth
+       остаются корректными. */
+    --font-canvas: 'JetBrains Mono', 'Courier New', monospace;
+}
+
+/* ── Web-font: JetBrains Mono (subset) ───────────────────
+   Subset (pyftsubset) оставил ASCII U+0020–U+007E, box-drawing
+   U+2500–U+257F и block elements U+2580–U+259F (~6.6 KB woff2).
+   Путь относительный — разрешается одинаково из web (/static/css/) и
+   static (file:// …/css/), оба ведут в …/static/fonts/. Лицензия
+   SIL OFL 1.1 — см. static/fonts/LICENSE.txt. */
+@font-face {
+    font-family: 'JetBrains Mono';
+    font-style: normal;
+    font-weight: 400;
+    font-display: swap;
+    src: url('../fonts/JetBrainsMono-Regular-subset.woff2') format('woff2');
 }
 
 /* ── Editor root: full-viewport app layout ─────────────── */
@@ -403,7 +425,7 @@ body.file-drop-active::after {
    newline right after a <pre> start tag, which would drop the first row of
    the art when it starts with an empty row (topmost block not at y=0). */
 .canvas-container .ascii-art {
-    font-family: 'Courier New', monospace;
+    font-family: var(--font-canvas);
     font-size: 11px;
     line-height: 1.3;
     color: #e0e0e0;
@@ -1120,7 +1142,9 @@ body.file-drop-active::after {
     width: 100%;
     height: 100%;
     box-sizing: border-box;
-    font-family: 'Courier New', monospace;
+    /* Тот же шрифт, что и у слоя псевдографики: inline-редактор лежит
+       поверх арта и должен занимать ровно те же клетки. */
+    font-family: var(--font-canvas);
     font-size: 11px;
     line-height: 1.3;
     color: #e0e0e0;

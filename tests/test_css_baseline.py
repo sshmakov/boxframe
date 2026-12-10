@@ -483,3 +483,54 @@ def test_templates_markup_stays_in_sync():
 
     assert body_of(web) == body_of(static), \
         "the editor-body markup diverged between editor.html and index.html"
+
+
+# ── Canvas web-font (box-drawing coverage on mobile) ──────────────────
+
+def test_canvas_webfont_is_declared_and_applied():
+    """The pseudo-graphic canvas uses the JetBrains Mono web-font so the
+    box-drawing (U+2500–U+257F) and block-element (U+2580–U+259F) glyphs
+    render as continuous lines on mobile browsers whose system monospace
+    lacks those ranges.
+
+    Locks in: an @font-face for the family, the canvas selector pulling it
+    in, and the subset woff2 + its OFL licence being shipped in static/.
+    """
+    # @font-face declares the family and points at the shipped subset file
+    face = re.search(r"@font-face\s*\{([^}]*)\}", EDITOR_CSS)
+    assert face, "no @font-face in editor.css"
+    body = face.group(1)
+    assert re.search(r"font-family:\s*['\"]?JetBrains Mono", body), \
+        "@font-face must declare the 'JetBrains Mono' family"
+    assert "JetBrainsMono-Regular-subset.woff2" in body, \
+        "@font-face must reference the subset woff2"
+    assert "format(\"woff2\")" in body or "format('woff2')" in body, \
+        "@font-face must declare the woff2 format"
+    # font-display: swap keeps the canvas readable while the font loads
+    assert "font-display: swap" in body, "@font-face must use font-display: swap"
+
+    # the canvas layer actually pulls the family in (via the --font-canvas
+    # custom property declared on :root)
+    root = re.search(r":root\s*\{([^}]*)\}", EDITOR_CSS).group(1)
+    assert re.search(r"--font-canvas:\s*['\"]?JetBrains Mono", root), \
+        ":root must define --font-canvas starting with 'JetBrains Mono'"
+    canvas = re.search(r"\.canvas-container \.ascii-art\s*\{([^}]*)\}",
+                       EDITOR_CSS).group(1)
+    assert "var(--font-canvas)" in canvas, \
+        ".ascii-art must use var(--font-canvas)"
+
+    # the subset font file and its licence are shipped
+    fonts = STATIC / "fonts"
+    woff2 = fonts / "JetBrainsMono-Regular-subset.woff2"
+    assert woff2.is_file() and woff2.stat().st_size > 0, \
+        "the subset woff2 must be present in static/fonts/"
+    assert (fonts / "LICENSE.txt").is_file(), \
+        "the font licence (SIL OFL 1.1) must ship in static/fonts/"
+    lic = (fonts / "LICENSE.txt").read_text(encoding="utf-8")
+    assert "SIL OPEN FONT LICENSE" in lic, \
+        "static/fonts/LICENSE.txt must carry the SIL OFL text"
+
+    # the relative url resolves identically from both entry points:
+    # web (/static/css/ -> /static/fonts/) and static (../css -> ../fonts)
+    assert "../fonts/JetBrainsMono-Regular-subset.woff2" in EDITOR_CSS, \
+        "@font-face must use a relative ../fonts/ url (works from web and file://)"
