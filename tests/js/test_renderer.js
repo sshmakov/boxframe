@@ -2072,6 +2072,27 @@ test("renderHtml escapes html in ascii", () => {
     assert.ok(!html.includes("<b>"));
 });
 
+test("renderHtml .ascii-art inline style has no font-family", () => {
+    // Regression: an inline `font-family: monospace` on the generated
+    // .ascii-art layer overrode the stylesheet rule
+    // `.canvas-container .ascii-art { font-family: var(--font-canvas) }`,
+    // so the JetBrains Mono webfont never applied on mobile browsers.
+    // The inline style must carry the rest of the properties (font-size,
+    // line-height, white-space, display, ...) but NOT font-family.
+    const html = PG.renderHtml("x", [], {
+        width: 20, height: 5, charWidthPx: 12, charHeightPx: 14.4,
+    });
+    const m = html.match(/<div class="ascii-art" style="([^"]*)"/);
+    assert.ok(m, "expected a .ascii-art layer with an inline style");
+    assert.ok(!m[1].includes("font-family"),
+        "the .ascii-art inline style must not set font-family");
+    // The remaining properties are untouched
+    assert.ok(m[1].includes("font-size: 12px"));
+    assert.ok(m[1].includes("line-height: 1.2"));
+    assert.ok(m[1].includes("display: block"));
+    assert.ok(m[1].includes("white-space: pre"));
+});
+
 // ── Content placeholder (todo-0004) ──────────────────────────────
 
 test("content placeholder default size", () => {
