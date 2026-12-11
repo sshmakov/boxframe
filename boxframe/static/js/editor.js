@@ -93,6 +93,30 @@ function undoRedoAction(event) {
 }
 
 /**
+ * Decide what a mobile tab press does: which sheet becomes active and
+ * whether the all-properties modal must be dismissed first.
+ *
+ * The tab strip is the always-visible handle of the bottom sheets, and the
+ * all-properties modal is positioned ABOVE it (the portrait block in
+ * editor.css reserves --mobile-tabbar-h), so the strip stays visible and
+ * tappable while the modal is open. A tab press therefore reaches the strip
+ * and must close the modal — otherwise the modal (z-index 300) would sit on
+ * top of the sheet the tab just opened. The tab itself always selects a
+ * sheet: pressing the active tab collapses it (toggle), any other tab
+ * activates it.
+ *
+ * Pure function (no editor state) — unit-testable in Node.
+ *
+ * @returns {{sheet: string|null, closeModal: boolean}}
+ */
+function sheetSwitchPlan(currentSheet, pressedSheet, modalOpen) {
+    return {
+        sheet: currentSheet === pressedSheet ? null : pressedSheet,
+        closeModal: !!modalOpen,
+    };
+}
+
+/**
  * Render the selection — every selected block with all of its descendants —
  * into a standalone pseudo-graphic string anchored at (0,0) (the top-left of
  * the selection's bounding box), so the text can be pasted anywhere.
@@ -476,8 +500,16 @@ function editorApp() {
         },
 
         // Tab press: open a sheet, or close it when its tab is pressed again.
+        // With the all-properties modal open the tab strip is NOT covered by
+        // it (the modal sits above the strip — see the portrait block in
+        // editor.css), so a tab tap reaches the strip and must dismiss the
+        // modal first: otherwise the modal (z 300) would sit on top of the
+        // newly opened sheet. The tab always selects a sheet; the modal is a
+        // transient overlay any tab tap closes.
         setMobileSheet(sheet) {
-            this.mobileSheet = this.mobileSheet === sheet ? null : sheet;
+            const plan = sheetSwitchPlan(this.mobileSheet, sheet, this.showPropsModal);
+            if (plan.closeModal) this.showPropsModal = false;
+            this.mobileSheet = plan.sheet;
         },
 
         // A tap on empty canvas dismisses the palette/elements sheet (the
@@ -4081,5 +4113,6 @@ if (typeof module !== "undefined" && module.exports) {
         undoRedoAction: undoRedoAction,
         isTextEditingElement: isTextEditingElement,
         isTextEditingContext: isTextEditingContext,
+        sheetSwitchPlan: sheetSwitchPlan,
     };
 }
