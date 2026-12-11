@@ -469,6 +469,35 @@ def test_editor_markup_has_mobile_sheets_and_labels():
             f"{path.name}: the modal overlay is not tap-to-close"
 
 
+# ── Properties panel actions row (regression: the "⚙ Properties" button
+#    overflowed the panel box) ─────────────────────────────────────────
+# The floating panel has a fixed width (propsPanelStyle emits
+# width:264px) and the actions row holds five buttons. Without wrapping
+# the row overflowed its box and the last button ("⚙ Properties") hung
+# outside the panel's right border. These lock the wrapping contract in
+# the shipped CSS; the behavioural check lives in
+# tests/e2e/test_editor.py::test_props_panel_actions_fit_inside_panel.
+
+def test_props_actions_row_wraps():
+    """`.block-props__actions` is a wrapping flex row."""
+    block = re.search(r"\.block-props__actions\s*\{([^}]*)\}", EDITOR_CSS).group(1)
+    assert re.search(r"display:\s*flex;", block), \
+        ".block-props__actions must be a flex row"
+    assert re.search(r"flex-wrap:\s*wrap;", block), \
+        ".block-props__actions must wrap (a fixed-width panel cannot fit " \
+        "every action button on one line — the last one would overflow)"
+
+
+def test_action_buttons_keep_labels_on_one_line():
+    """`.action-btn` never breaks its label mid-word (wrap happens between
+    buttons, never inside one — a wrapped label would change the touch
+    target geometry)."""
+    bodies = _rule_bodies_for(EDITOR_CSS, ".action-btn")
+    assert bodies, "no .action-btn rule"
+    assert any(re.search(r"white-space:\s*nowrap;", b) for b in bodies), \
+        ".action-btn must set white-space: nowrap"
+
+
 def test_templates_markup_stays_in_sync():
     """The two editor entry points must keep the same body markup (the
     shared editor.js/properties.js contract): the sidebar, canvas, panel

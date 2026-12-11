@@ -855,9 +855,16 @@ body.file-drop-active::after {
 .prop--wide { grid-column: 1 / -1; }
 
 /* Actions row (duplicate / delete) — the panel is the single place for
-   block actions; the selection frame keeps only the resize handle. */
+   block actions; the selection frame keeps only the resize handle.
+   The row wraps (flex-wrap) and its buttons never shrink below their
+   label (white-space: nowrap on .action-btn): the panel has a fixed
+   width (propsPanelStyle emits width:264px), so a single non-wrapping
+   row of five buttons overflowed the panel box — the last button
+   ("⚙ Properties") hung outside the panel's right border. Wrapping keeps
+   every control inside the panel at any width and any number of buttons. */
 .block-props__actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
     margin: 10px 10px 0;
     padding: 6px;
@@ -983,12 +990,16 @@ body.file-drop-active::after {
    control the grid item. */
 .prop-cell { display: contents; }
 
+/* flex-basis 0 with grow — the buttons share the row, but white-space:
+   nowrap keeps each label on one line so the row wraps BETWEEN buttons
+   (never inside a label) when they do not fit the panel width. */
 .action-btn {
     flex: 1;
     display: flex;
     align-items: center;
     justify-content: center;
     gap: 5px;
+    white-space: nowrap;
     background: #0f0f23;
     border: 1px solid #333;
     border-radius: 4px;
