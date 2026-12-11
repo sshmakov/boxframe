@@ -58,6 +58,7 @@ boxframe/
 │   ├── js/test_renderer.js     # Тесты JS-рендерера (node:test)
 │   ├── js/test_store.js        # Тесты JS-хранилищ (node:test)
 │   ├── js/test_history.js      # Тесты undo/redo-истории (node:test)
+│   ├── js/test_editor_keys.js  # Тесты хоткеев Undo/Redo (решение + обработчик) (node:test)
 │   ├── js/test_import.js       # Тесты импорта JSON (node:test)
 │   ├── js/test_mobile_layout.js # Тесты мобильного каркаса (sheet-состояние, swipe) (node:test)
 │   ├── conftest.py             # API-файстуры (async engine + TestClient)
@@ -391,8 +392,16 @@ boxframe/
   `replaceState` (local) / batch `PUT /blocks` (web). Снапшот берётся из
   кэша состояния (seed от `load()`, синк от результатов мутаций) — без
   доп. запросов. Coalescing: consecutive-обновления одного блока в окне
-  500 мс = одна запись. Хоткеи Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y (не
-  перехватываются в текстовых полях)
+  500 мс = одна запись. Хоткеи Ctrl+Z / Cmd+Z (отменить), Ctrl+Shift+Z /
+  Cmd+Shift+Z и Ctrl+Y (повторить) — разбор по `event.code` с фолбэком на
+  `event.key` (раскладка/регистр), Alt-комбинации не перехватываются; в
+  текстовом контексте (`isTextEditingContext`: текстовые типы `<input>`,
+  `<textarea>`, `<select>`, contenteditable — по target **или**
+  `document.activeElement`) клавиши остаются нативным undo/redo текста и не
+  трогают документ. Чистые хелперы решения — `undoRedoAction` /
+  `isTextEditingElement` / `isTextEditingContext` в `editor.js`. Кнопки
+  `.undo-btn`/`.redo-btn` синхронны со стеками через `onChange`
+  (`undoCount`/`redoCount` → `:disabled`) и вызывают те же `undo()`/`redo()`
 - Экспорт: скачивание файла (JSON/MD/ASCII)
 - **Импорт** — кнопка Import открывает скрытый `input[type=file]`; выбранный
   JSON разбирается `core/import.js` (`parseLayoutJson` — вложенный экспорт

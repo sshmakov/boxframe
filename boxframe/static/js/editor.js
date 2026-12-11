@@ -3,6 +3,96 @@
  */
 
 /**
+ * Undo/Redo hotkeys — the decision helpers (pure, unit-testable in Node).
+ *
+ * The global keydown handler must hand Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y over
+ * to the browser's native text undo while the user is editing text: a
+ * focused <input> of a text-like type, a <textarea>, a <select> or any
+ * contenteditable element (the properties panel fields, the inline canvas
+ * editor, rename/search inputs). In those contexts Ctrl+Z must revert the
+ * field's own text, never the layout document.
+ *
+ * <select> is treated as an editing context too: it is a focused form
+ * control the user is operating on, and hijacking it would silently change
+ * the document while the control still shows the old value.
+ */
+var TEXT_INPUT_TYPES = [
+    "", "text", "search", "url", "tel", "email", "password", "number",
+    "date", "datetime-local", "time", "month", "week", "color",
+];
+
+/**
+ * True when `el` is a control whose text the browser undoes natively.
+ * Checks the tag, the `type` attribute of <input> (a <input> without a
+ * type attribute defaults to "text") and the contenteditable flag.
+ */
+function isTextEditingElement(el) {
+    if (!el || !el.tagName) return false;
+    var tag = String(el.tagName).toUpperCase();
+    if (tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (el.isContentEditable) return true;
+    if (tag === "INPUT") {
+        var type = (el.getAttribute && el.getAttribute("type") || "text").toLowerCase();
+        return TEXT_INPUT_TYPES.indexOf(type) !== -1;
+    }
+    return false;
+}
+
+/**
+ * True when the keyboard focus is in a text-editing context. Both the
+ * event target and document.activeElement are consulted: the target can be
+ * a non-focusable element (or the body) while the caret sits in a field.
+ */
+function isTextEditingContext(target, doc) {
+    if (isTextEditingElement(target)) return true;
+    var active = doc && doc.activeElement;
+    return active !== target && isTextEditingElement(active);
+}
+
+/**
+ * True when the event target is ANY form control (by tag, regardless of the
+ * input type) or a contenteditable element. This is the guard the non-history
+ * shortcuts (Escape / Delete / arrows) have always used; it is kept as-is so
+ * their behaviour does not shift — narrowing it to text types would let
+ * Delete/Escape act while a radio or checkbox in a modal holds focus.
+ */
+function isFormControlTarget(target) {
+    if (!target || !target.tagName) return false;
+    var tag = String(target.tagName).toUpperCase();
+    return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ||
+        !!target.isContentEditable;
+}
+
+/**
+ * Map a keydown event to an editor history action: "undo" | "redo" | null.
+ *
+ *   Ctrl/Cmd + Z            → undo
+ *   Ctrl/Cmd + Shift + Z    → redo
+ *   Ctrl/Cmd + Y            → redo (alternative binding)
+ *
+ * Layout-independent: `event.code` (the physical key, "KeyZ"/"KeyY") is
+ * checked first, `event.key` is the fallback for engines without `code`.
+ * A Cyrillic layout reports key "я" on the Z key, so `code` is what keeps
+ * the hotkey working across layouts. `keyCode` is deliberately unused
+ * (deprecated). Any combination carrying Alt is left alone — those belong
+ * to the browser/OS, and the editor must not steal them.
+ */
+function undoRedoAction(event) {
+    if (!event) return null;
+    if (!event.ctrlKey && !event.metaKey) return null;
+    if (event.altKey) return null;
+
+    var code = event.code || "";
+    var key = String(event.key || "").toLowerCase();
+    var isZ = code === "KeyZ" || (!code && key === "z");
+    var isY = code === "KeyY" || (!code && key === "y");
+
+    if (isZ) return event.shiftKey ? "redo" : "undo";
+    if (isY) return "redo";
+    return null;
+}
+
+/**
  * Render the selection — every selected block with all of its descendants —
  * into a standalone pseudo-graphic string anchored at (0,0) (the top-left of
  * the selection's bounding box), so the text can be pasted anywhere.
@@ -452,35 +542,56 @@ function editorApp() {
 
         // Global shortcuts. Skipped while a text field has focus so native
         // input editing keeps working (inline content editor, properties
-        // panel inputs) — except Escape: the open all-properties modal
-        // closes first, even from its own fields:
-        //   Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y — undo / redo
+        // panel inputs, rename/search fields) — except Escape: the open
+        // all-properties modal closes first, even from its own fields:
+        //   Ctrl+Z / Cmd+Z                  — undo
+        //   Ctrl+Shift+Z / Cmd+Shift+Z      — redo
+        //   Ctrl+Y                          — redo (alternative binding)
         //   Ctrl+D                          — duplicate the selection
         //   Delete / Backspace              — delete the selection
         //   Escape                          — close the properties modal
         //                                     (first), clear the selection
         //                                     (second, not from fields)
         //   Arrow keys (Shift = ×10)        — nudge the selection
+        //
+        // Undo/Redo is the SAME code path as the toolbar buttons (undo()/
+        // redo() on the withHistory store), and the buttons stay in sync
+        // with the stacks through the store's onChange callback
+        // (undoCount/redoCount drive :disabled). The text-context guard
+        // (isTextEditingContext) covers <input> of every text-like type,
+        // <textarea>, <select> and contenteditable, so Ctrl+Z inside a
+        // field is left to the browser's native text undo and never
+        // reverts the document. Combinations carrying Alt are ignored.
         _bindKeys() {
             document.addEventListener('keydown', (e) => {
                 const t = e.target;
-                const inField = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' ||
-                                      t.tagName === 'SELECT' || t.isContentEditable);
+                // Two guards on purpose. Undo/Redo uses the type-aware one
+                // (text-like <input>, <textarea>, <select>, contenteditable,
+                // via target OR document.activeElement) — that is exactly the
+                // context where the browser has a native text undo to yield
+                // to. The other shortcuts keep the original tag-based guard
+                // so their behaviour is unchanged.
+                const inTextField = isTextEditingContext(t, document);
+                const inField = isFormControlTarget(t);
 
-                if ((e.ctrlKey || e.metaKey) && !inField) {
-                    const key = e.key.toLowerCase();
-                    if (key === 'z') {
+                if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+                    // Undo/Redo — the type-aware guard only, so the hotkey
+                    // also works while a toolbar button or a radio holds
+                    // focus, and yields inside any text-editing context
+                    const action = undoRedoAction(e);
+                    if (action === 'undo' && !inTextField) {
                         e.preventDefault();
-                        if (e.shiftKey) this.redo();
-                        else this.undo();
+                        this.undo();
                         return;
                     }
-                    if (key === 'y') {
+                    if (action === 'redo' && !inTextField) {
                         e.preventDefault();
                         this.redo();
                         return;
                     }
-                    if (key === 'd') {
+                    // Ctrl+D keeps the original tag-based guard (unchanged)
+                    if (!inField &&
+                        (e.code === 'KeyD' || (!e.code && e.key.toLowerCase() === 'd'))) {
                         e.preventDefault();
                         this.duplicateBlock();
                         return;
@@ -3967,5 +4078,8 @@ if (typeof module !== "undefined" && module.exports) {
         editorApp: editorApp,
         selectionToAscii: selectionToAscii,
         buildDuplicates: buildDuplicates,
+        undoRedoAction: undoRedoAction,
+        isTextEditingElement: isTextEditingElement,
+        isTextEditingContext: isTextEditingContext,
     };
 }
