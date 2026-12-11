@@ -704,6 +704,165 @@ def test_web_editor_undo_redo(page: Page):
     expect(redo_btn).to_be_disabled()
 
 
+def test_web_editor_undo_redo_hotkey_series(page: Page):
+    """Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y drive the same history as the toolbar
+    buttons, and the buttons stay in sync with the stacks.
+
+    A series of hotkey presses leaves the document in a consistent state:
+    every undo steps back exactly one edit, every redo steps forward one,
+    and the Undo/Redo buttons enable/disable accordingly."""
+    layout_id, block_id = _create_project_with_block(page)
+
+    def db_content():
+        r = requests.get(f"{BASE_URL}/api/layouts/{layout_id}", timeout=5)
+        return next(b for b in r.json()["blocks"] if b["id"] == block_id)["content"]
+
+    def wait_content(expected):
+        for _ in range(20):
+            if db_content() == expected:
+                return
+            page.wait_for_timeout(100)
+        assert db_content() == expected
+
+    undo_btn = page.locator(".undo-btn")
+    redo_btn = page.locator(".redo-btn")
+
+    # Nothing to undo yet — both buttons reflect the empty stacks
+    expect(undo_btn).to_be_disabled()
+    expect(redo_btn).to_be_disabled()
+
+    # Three successive edits (each is one history entry; the coalescing
+    # window is 500 ms, so the waits keep them separate)
+    for text in ("First", "Second", "Third"):
+        page.locator(f'.block-preview[data-block-id="{block_id}"]').dblclick()
+        textarea = page.locator(".block-edit-overlay textarea")
+        expect(textarea).to_be_visible()
+        textarea.fill(text)
+        textarea.press("Enter")
+        expect(page.locator(".block-edit-overlay")).not_to_be_visible()
+        wait_content(text)
+        page.wait_for_timeout(600)
+
+    expect(undo_btn).to_be_enabled()
+    expect(redo_btn).to_be_disabled()
+
+    # Undo the whole series with the hotkey, one edit at a time
+    page.keyboard.press("Control+z")
+    wait_content("Second")
+    page.keyboard.press("Control+z")
+    wait_content("First")
+    expect(undo_btn).to_be_enabled()
+    expect(redo_btn).to_be_enabled()
+
+    # The toolbar button and the hotkey share one history: clicking Undo
+    # steps back to the original content, and the button disables there
+    undo_btn.click()
+    wait_content("Old")
+    expect(undo_btn).to_be_disabled()
+    expect(redo_btn).to_be_enabled()
+
+    # Redo the whole series back: Ctrl+Y (alternative) then Ctrl+Shift+Z
+    page.keyboard.press("Control+y")
+    wait_content("First")
+    page.keyboard.press("Control+Shift+z")
+    wait_content("Second")
+    page.keyboard.press("Control+Shift+z")
+    wait_content("Third")
+    expect(redo_btn).to_be_disabled()
+    expect(undo_btn).to_be_enabled()
+
+    # Undoing one step and re-editing clears the redo stack
+    page.keyboard.press("Control+z")
+    wait_content("Second")
+    page.locator(f'.block-preview[data-block-id="{block_id}"]').dblclick()
+    textarea = page.locator(".block-edit-overlay textarea")
+    textarea.fill("Branch")
+    textarea.press("Enter")
+    wait_content("Branch")
+    expect(redo_btn).to_be_disabled()
+
+
+def test_web_editor_undo_in_text_field_is_native(page: Page):
+    """Ctrl+Z inside a text field is the browser's native text undo — it
+    must NOT revert the document.
+
+    The inline content editor is a <textarea>: typing into it and pressing
+    Ctrl+Z undoes the typed characters inside the field while the layout
+    (and the history stacks) stay untouched — the Undo button, disabled
+    before the edit, is still disabled afterwards."""
+    layout_id, block_id = _create_project_with_block(page, content="Old")
+
+    undo_btn = page.locator(".undo-btn")
+    expect(undo_btn).to_be_disabled()
+
+    # Open the inline editor and type (real keystrokes — native undo
+    # records them as typing steps)
+    page.locator(f'.block-preview[data-block-id="{block_id}"]').dblclick()
+    textarea = page.locator(".block-edit-overlay textarea")
+    expect(textarea).to_be_visible()
+    textarea.click()
+    page.keyboard.type(" extra words")
+    expect(textarea).to_have_value("Old extra words")
+
+    # Ctrl+Z reverts the typed text INSIDE the field (Chromium groups
+    # typing into undo steps, so assert the value changed rather than the
+    # exact step granularity)...
+    page.keyboard.press("Control+z")
+    expect(textarea).not_to_have_value("Old extra words")
+
+    # ...and does NOT touch the document: no history entry was created, so
+    # the Undo button is still disabled and the inline editor is still open
+    expect(undo_btn).to_be_disabled()
+    expect(textarea).to_be_visible()
+
+    # Cancel the edit — the stored content is untouched
+    page.keyboard.press("Escape")
+    expect(page.locator(".block-edit-overlay")).not_to_be_visible()
+
+    def db_content():
+        r = requests.get(f"{BASE_URL}/api/layouts/{layout_id}", timeout=5)
+        return next(b for b in r.json()["blocks"] if b["id"] == block_id)["content"]
+
+    assert db_content() == "Old"
+    expect(undo_btn).to_be_disabled()
+
+
+def test_web_editor_undo_in_props_field_is_native(page: Page):
+    """Ctrl+Z inside a properties-panel field is native text undo too.
+
+    The panel's Content field is a <textarea> in the all-properties modal:
+    Ctrl+Z there reverts the field's own text and must not roll back the
+    layout."""
+    layout_id, block_id = _create_project_with_block(page, content="Old")
+
+    undo_btn = page.locator(".undo-btn")
+    expect(undo_btn).to_be_disabled()
+
+    page.locator(f'.block-preview[data-block-id="{block_id}"]').click()
+    panel = page.locator(".block-props")
+    expect(panel).to_be_visible()
+    panel.locator(".action-btn.props-modal-btn").click()
+    modal = page.locator(".props-modal")
+    expect(modal).to_be_visible()
+
+    field = modal.locator("textarea")
+    expect(field).to_have_value("Old")
+    field.click()
+    page.keyboard.type(" typed words")
+    expect(field).to_have_value("Old typed words")
+
+    # Native text undo inside the panel field (typing is grouped into
+    # undo steps, so only "changed" is asserted)
+    page.keyboard.press("Control+z")
+    expect(field).not_to_have_value("Old typed words")
+    # The document was not rolled back — the history is still empty
+    expect(undo_btn).to_be_disabled()
+    expect(modal).to_be_visible()
+
+    # The block on the canvas is untouched
+    expect(page.locator(f'.block-preview[data-block-id="{block_id}"]')).to_be_visible()
+
+
 def test_drag_block_past_canvas_edges(page: Page):
     """A block can be dragged past the right/bottom edge of the rendered
     canvas — the drag keeps tracking while the cursor is outside the art."""
@@ -2296,6 +2455,107 @@ def test_static_editor_undo_redo(page: Page):
     page.locator(".palette-btn", has_text="header").click()
     expect(page.locator(".block-preview")).to_have_count(2)
     expect(redo_btn).to_be_disabled()
+
+
+def test_static_editor_undo_redo_hotkey_series(page: Page):
+    """The static editor's hotkeys drive the same history as its buttons.
+
+    Ctrl+Z / Ctrl+Shift+Z walk the snapshot stacks one step at a time and
+    the Undo/Redo buttons track the stacks (the static store is the same
+    withHistory wrapper as in web mode)."""
+    page.goto(f"{BASE_URL}/static/editor/index.html")
+    undo_btn = page.locator(".undo-btn")
+    redo_btn = page.locator(".redo-btn")
+    canvas = page.locator(".block-preview")
+
+    expect(undo_btn).to_be_disabled()
+    expect(redo_btn).to_be_disabled()
+
+    # Three additions → three history entries
+    for _ in range(3):
+        page.locator(".palette-btn", has_text="box").click()
+    expect(canvas).to_have_count(3)
+    expect(undo_btn).to_be_enabled()
+    expect(redo_btn).to_be_disabled()
+
+    # Undo the whole series with the hotkey
+    page.keyboard.press("Control+z")
+    expect(canvas).to_have_count(2)
+    page.keyboard.press("Control+z")
+    expect(canvas).to_have_count(1)
+    expect(redo_btn).to_be_enabled()
+
+    # The button and the hotkey share the stack
+    undo_btn.click()
+    expect(canvas).to_have_count(0)
+    expect(undo_btn).to_be_disabled()
+    expect(redo_btn).to_be_enabled()
+
+    # Redo everything back with the hotkeys
+    page.keyboard.press("Control+y")
+    expect(canvas).to_have_count(1)
+    page.keyboard.press("Control+Shift+z")
+    expect(canvas).to_have_count(2)
+    page.keyboard.press("Control+Shift+z")
+    expect(canvas).to_have_count(3)
+    expect(redo_btn).to_be_disabled()
+    expect(undo_btn).to_be_enabled()
+
+
+def test_static_editor_undo_buttons_sync_after_reload(page: Page):
+    """The Undo/Redo buttons reflect the restored stacks after a reload.
+
+    The history buffer survives a reload (localStorage); the buttons must
+    be re-synchronised with it — Undo enabled, Redo disabled — so the
+    toolbar never offers an action the history cannot perform."""
+    page.goto(f"{BASE_URL}/static/editor/index.html")
+    undo_btn = page.locator(".undo-btn")
+    redo_btn = page.locator(".redo-btn")
+
+    page.locator(".palette-btn", has_text="box").click()
+    expect(page.locator(".block-preview")).to_have_count(1)
+    expect(undo_btn).to_be_enabled()
+    expect(redo_btn).to_be_disabled()
+
+    page.reload()
+    expect(page.locator(".block-preview")).to_have_count(1)
+    # The stacks were restored from storage and the buttons track them
+    expect(undo_btn).to_be_enabled()
+    expect(redo_btn).to_be_disabled()
+
+    # The restored history is usable through the hotkey
+    page.keyboard.press("Control+z")
+    expect(page.locator(".block-preview")).to_have_count(0)
+    expect(undo_btn).to_be_disabled()
+    expect(redo_btn).to_be_enabled()
+
+
+def test_static_editor_undo_in_text_field_is_native(page: Page):
+    """Ctrl+Z inside the static editor's inline textarea is native text
+    undo — the layout is not rolled back."""
+    page.goto(f"{BASE_URL}/static/editor/index.html")
+    page.locator(".palette-btn", has_text="box").click()
+    expect(page.locator(".block-preview")).to_have_count(1)
+
+    # The block addition is one history entry; remember the button state
+    undo_btn = page.locator(".undo-btn")
+    expect(undo_btn).to_be_enabled()
+
+    page.locator(".block-preview").first.dblclick()
+    textarea = page.locator(".block-edit-overlay textarea")
+    expect(textarea).to_be_visible()
+    textarea.click()
+    page.keyboard.type(" typed words")
+
+    page.keyboard.press("Control+z")
+    # Native undo reverted text inside the field; the document did not step
+    # back — the block is still on the canvas and the editor is still open
+    expect(page.locator(".block-preview")).to_have_count(1)
+    expect(textarea).to_be_visible()
+
+    page.keyboard.press("Escape")
+    expect(page.locator(".block-edit-overlay")).not_to_be_visible()
+    expect(page.locator(".block-preview")).to_have_count(1)
 
 
 # ── Import from a JSON file ───────────────────────────────
