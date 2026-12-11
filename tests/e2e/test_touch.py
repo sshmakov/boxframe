@@ -121,12 +121,39 @@ def _dispatch_pointer(page: Page, etype: str, x: float, y: float, pid: int = 1) 
     )
 
 
-def _touch_drag(page: Page, x0: float, y0: float, x1: float, y1: float, steps: int = 8) -> None:
-    """A full touch drag: pointerdown → N pointermoves → pointerup."""
-    _dispatch_pointer(page, "pointerdown", x0, y0)
-    for i in range(1, steps + 1):
-        t = i / steps
-        _dispatch_pointer(page, "pointermove", x0 + (x1 - x0) * t, y0 + (y1 - y0) * t)
+def _touch_drag(page: Page, x0: float, y0: float, x1: float, y1: float,
+                steps: int = 8, burst: int = 4) -> None:
+    """A full touch drag: pointerdown → N pointermoves → pointerup.
+
+    The first ``burst`` moves are dispatched in the SAME evaluate as the
+    pointerdown. On a touch pointerdown the editor arms a 500 ms
+    long-press timer, and a move that arrives after it fires is swallowed
+    (``longPressFired`` blocks the pending→move transition): under CI load
+    a per-move CDP round-trip can exceed 500 ms, the drag never starts and
+    the block stays put — the `([4, 4], [4, 4])` flake (precedent 06a5e98).
+    Dispatching the threshold-crossing moves synchronously right after the
+    press (one JS task, no round-trip) makes the drag start deterministic;
+    the remaining moves keep small pauses so the editor still sees a
+    natural motion sequence.
+    """
+    points = [(x0 + (x1 - x0) * i / steps, y0 + (y1 - y0) * i / steps)
+              for i in range(1, steps + 1)]
+    page.evaluate(
+        """(args) => {
+            const [x0, y0, head] = args;
+            const canvas = document.querySelector('.canvas-container');
+            const send = (etype, x, y) => canvas.dispatchEvent(new PointerEvent(etype, {
+                bubbles: true, cancelable: true, composed: true,
+                pointerId: 1, pointerType: 'touch', isPrimary: true,
+                clientX: x, clientY: y, button: 0, buttons: 1,
+            }));
+            send('pointerdown', x0, y0);
+            for (const [x, y] of head) send('pointermove', x, y);
+        }""",
+        [x0, y0, points[:burst]],
+    )
+    for x, y in points[burst:]:
+        _dispatch_pointer(page, "pointermove", x, y)
         page.wait_for_timeout(15)
     _dispatch_pointer(page, "pointerup", x1, y1)
 

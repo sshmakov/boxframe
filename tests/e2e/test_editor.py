@@ -1277,6 +1277,21 @@ def test_props_modal_esc_closes_modal_then_selection(page: Page):
     expect(modal).to_be_hidden()
     expect(panel).to_be_visible()
 
+    # `closePropsModal()` returns focus to the canvas in a $nextTick
+    # callback. The second Escape only clears the selection when it does
+    # NOT land on a form control (the `!inField` guard): if it is pressed
+    # while focus is still on the modal's input, the guard swallows it and
+    # the selection survives — the flake (target=INPUT on the 2nd Escape).
+    # Wait for the focus hand-back that the product guarantees, instead of
+    # assuming the nextTick already ran.
+    page.wait_for_function(
+        """() => {
+            const a = document.activeElement;
+            return !!a && a.classList && a.classList.contains('canvas-container');
+        }""",
+        timeout=5000,
+    )
+
     # Second Esc: the selection is cleared
     page.keyboard.press("Escape")
     expect(panel).to_be_hidden()

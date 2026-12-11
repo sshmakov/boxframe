@@ -7,11 +7,53 @@ plus the mobile device profiles used by the mobile smoke tests
 (``test_mobile.py``).
 """
 
+import pathlib
+
 import pytest
 import requests
 from playwright.sync_api import Page
 
 BASE_URL = "http://127.0.0.1:8000"
+
+# ── Offline HTMX (flaky-cause fix) ───────────────────────────────────
+# ``base.html`` loads HTMX from the unpkg CDN. Every e2e page therefore
+# depends on a third-party network resource: when the CDN is slow or
+# unreachable the script never evaluates, the ``hx-delete``/``hx-confirm``
+# buttons on the project page are inert and the CRUD tests fail with a
+# stale card (``test_delete_layout_button_removes_card`` — a hard failure
+# in any network-restricted environment, an intermittent one in CI).
+# The e2e suite serves the pinned official htmx 2.0.3 build instead, so
+# the tests exercise the SAME library version without the network. This
+# does not change the product (the app still ships the CDN tag); it only
+# makes the test environment deterministic.
+HTMX_VERSION = "2.0.3"
+HTMX_LOCAL_PATH = pathlib.Path(__file__).parent / "vendor" / f"htmx-{HTMX_VERSION}.min.js"
+# Narrow on purpose: intercept only the htmx script, not every unpkg asset
+# (so a future non-htmx unpkg dependency is left to hit the network as usual).
+HTMX_CDN_PATTERN = "https://unpkg.com/htmx.org@**"
+
+
+@pytest.fixture(autouse=True)
+def htmx_offline(request):
+    """Serve the pinned HTMX build instead of the unpkg CDN.
+
+    Applied to whichever page fixture the test uses (the desktop ``page``
+    or the device-emulating ``mobile_page``) before the test navigates.
+    """
+    page = None
+    for name in ("page", "mobile_page"):
+        if name in request.fixturenames:
+            page = request.getfixturevalue(name)
+            break
+    if page is not None and HTMX_LOCAL_PATH.is_file():
+        body = HTMX_LOCAL_PATH.read_bytes()
+        page.route(
+            HTMX_CDN_PATTERN,
+            lambda route: route.fulfill(
+                body=body, content_type="application/javascript"
+            ),
+        )
+    yield
 
 # ── Mobile profiles (Этап 0, issue #3) ───────────────────────────────
 # Device names are Playwright's built-in descriptors (viewport, DPR,
