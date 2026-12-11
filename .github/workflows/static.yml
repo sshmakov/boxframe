@@ -26,13 +26,35 @@ jobs:
   deploy:
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      # The URL comes from whichever deploy attempt succeeded (see the retry
+      # step below — the first attempt may have failed).
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry.outputs.page_url }}
     runs-on: ubuntu-latest
+    # A hung deploy (API stall) must not hold the `pages` concurrency group:
+    # every later push to develop would then queue behind it and Pages would
+    # silently stop updating.
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v4
       - name: Setup Pages
         uses: actions/configure-pages@v5
+      - name: Check the static payload
+        # Fail fast with a readable error instead of "succeeding" with an
+        # empty payload: upload-pages-artifact does not fail on an empty
+        # tree, and the deploy step then either publishes a blank site or
+        # cannot find the artifact at all (observed on run #68).
+        run: |
+          if [ ! -d boxframe/static ]; then
+            echo "::error::boxframe/static is missing — nothing to publish"
+            exit 1
+          fi
+          count=$(find boxframe/static -type f | wc -l)
+          echo "publishing $count file(s) from boxframe/static"
+          if [ "$count" -eq 0 ]; then
+            echo "::error::boxframe/static is empty — nothing to publish"
+            exit 1
+          fi
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
@@ -40,4 +62,26 @@ jobs:
           path: 'boxframe/static'
       - name: Deploy to GitHub Pages
         id: deployment
+        uses: actions/deploy-pages@v5
+        # The retry step below decides whether the job fails.
+        continue-on-error: true
+      - name: Wait before retrying the Pages deploy
+        # The artifact was created seconds earlier; give the Actions/Pages
+        # API time to make its metadata readable before trying again.
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 30
+      - name: Deploy to GitHub Pages (retry)
+        id: deployment_retry
+        # actions/deploy-pages reads the run's `github-pages` artifact through
+        # the Actions/Pages API immediately after the upload step created it.
+        # That read intermittently fails ("Fetching artifact metadata failed"
+        # / "No artifacts named \"github-pages\" were found") even though the
+        # artifact exists — run #75 uploaded artifact 16510955324 and still
+        # failed 1s later. The failure is transient, so retry once. Without
+        # this, a single API hiccup leaves Pages serving a stale build: the
+        # CSS fix merged in PR #18 never reached
+        # https://sshmakov.github.io/boxframe/editor/, and the "Properties"
+        # button kept hanging outside the properties panel there.
+        if: steps.deployment.outcome == 'failure'
+        timeout-minutes: 10
         uses: actions/deploy-pages@v5

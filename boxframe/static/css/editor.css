@@ -763,6 +763,15 @@ body.file-drop-active::after {
     border-radius: 6px;
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
     font-size: 12px;
+    /* Width cap as a CSS invariant, not only as the inline width that
+       propsPanelStyle emits (panelW = 264px in editor.js). The actions row
+       can only wrap when the panel box is actually bounded: without a cap
+       the panel sizes to its content, grows past the viewport and every
+       button stays on one line — hanging outside the panel (the PR #18
+       regression, still live on GitHub Pages because the Pages deploy job
+       failed). The mobile sheet and the landscape drawer override this to
+       `none` and size the panel themselves. */
+    max-width: 264px;
 }
 
 /* Hidden while a move/resize drag is in progress. Driven by the
@@ -1342,6 +1351,9 @@ body.file-drop-active::after {
         left: 0;
         right: 0;
         width: auto;
+        /* The sheet spans the viewport; the desktop 264px cap must not
+           clamp it (the actions row already wraps inside the sheet). */
+        max-width: none;
         bottom: calc(var(--kb-inset, 0px) + var(--mobile-tabbar-h)
                      + env(safe-area-inset-bottom));
         z-index: 250;
@@ -1438,6 +1450,9 @@ body.file-drop-active::after {
         left: auto;
         bottom: 0;
         width: min(300px, 38vw);
+        /* The drawer sizes itself (300px / 38vw) — the desktop 264px cap
+           must not shrink it. */
+        max-width: none;
         max-height: none;
         border-radius: 0;
         border-left: 1px solid var(--border);

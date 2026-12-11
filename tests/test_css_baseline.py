@@ -498,6 +498,81 @@ def test_action_buttons_keep_labels_on_one_line():
         ".action-btn must set white-space: nowrap"
 
 
+def test_props_panel_has_a_css_width_cap():
+    """The floating panel is bounded by CSS, not only by the inline width.
+
+    Wrapping only happens when the panel box is actually constrained: a
+    shrink-to-fit absolutely positioned panel grows to its content, so the
+    actions row never wraps and the last button hangs outside the panel.
+    The inline `width:264px` from propsPanelStyle is the only thing that
+    bounded the panel, and it is emitted by JS — the CSS must carry the
+    same cap on its own so the layout survives a JS/style regression (and
+    a stale published build, which is how the PR #18 fix stayed invisible
+    on GitHub Pages).
+    """
+    block = re.search(r"\.block-props\s*\{([^}]*)\}", EDITOR_CSS).group(1)
+    m = re.search(r"max-width:\s*(\d+)px;", block)
+    assert m, ".block-props must cap its width in CSS (max-width: <n>px)"
+    cap = int(m.group(1))
+
+    # The cap must match the width propsPanelStyle positions the panel at
+    # (panelW in editor.js) — a diverging pair would clip the panel or let
+    # it float wider than the placement logic assumes.
+    editor_js = (STATIC / "js" / "editor.js").read_text(encoding="utf-8")
+    js = re.search(r"const panelW\s*=\s*(\d+);", editor_js)
+    assert js, "propsPanelStyle must define panelW in editor.js"
+    assert cap == int(js.group(1)), (
+        f"CSS max-width ({cap}px) must equal panelW in propsPanelStyle "
+        f"({js.group(1)}px)")
+
+
+def test_props_panel_width_cap_is_lifted_for_sheets_and_drawers():
+    """The mobile bottom sheet and the landscape drawer size the panel
+    themselves (full width / 38vw) — the desktop 264px cap must be lifted
+    there, otherwise the cap would shrink those layouts."""
+    bodies = _rule_bodies_for(EDITOR_CSS, ".block-props")
+    assert bodies, "no .block-props rule"
+    lifted = [b for b in bodies if re.search(r"max-width:\s*none;", b)]
+    # one for the phone bottom sheet, one for the landscape drawer
+    assert len(lifted) >= 2, (
+        f"expected the mobile sheet and the landscape drawer to lift the "
+        f"desktop width cap (max-width: none); found {len(lifted)} such "
+        f"rule(s) out of {len(bodies)} .block-props rules")
+
+
+def test_static_pages_payload_is_self_contained():
+    """Everything the published Pages payload references must live inside
+    the uploaded folder.
+
+    static.yml uploads `boxframe/static` as the whole site, so a reference
+    escaping that folder (an absolute path, a repo-root asset, a missing
+    file) silently ships a broken editor — the same class of failure as
+    the empty-payload deploy that produced no `github-pages` artifact at
+    all. This walks the entry page's local references and asserts each one
+    resolves inside boxframe/static.
+    """
+    entry = STATIC / "editor" / "index.html"
+    html = entry.read_text(encoding="utf-8")
+
+    refs = re.findall(r'(?:href|src)\s*=\s*"([^"]+)"', html)
+    local = [r for r in refs
+             if not re.match(r"^(https?:|data:|mailto:|#|javascript:)", r)]
+    assert local, f"{entry.name} unexpectedly references no local asset"
+
+    missing = []
+    for ref in local:
+        target = (entry.parent / ref.split("?")[0].split("#")[0]).resolve()
+        try:
+            target.relative_to(STATIC.resolve())
+        except ValueError:
+            missing.append(f"{ref} (escapes boxframe/static)")
+            continue
+        if not target.exists():
+            missing.append(f"{ref} (missing)")
+    assert not missing, (
+        "the Pages payload is not self-contained: " + ", ".join(missing))
+
+
 def test_templates_markup_stays_in_sync():
     """The two editor entry points must keep the same body markup (the
     shared editor.js/properties.js contract): the sidebar, canvas, panel
