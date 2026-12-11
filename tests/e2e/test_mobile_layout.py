@@ -529,6 +529,121 @@ def test_tab_tap_closes_the_modal(mobile_page: Page):
     assert _app_state(mobile_page)["sheet"] == "palette"
 
 
+def test_props_actions_row_clears_the_tab_strip_at_300px(playwright, browser):
+    """The properties sheet's action row (Duplicate / Copy / Delete / Edit
+    text / Properties) stays fully visible and tappable ABOVE the tab strip
+    on a narrow 300px portrait screen (the user-reported width), and on the
+    control widths 320/360/390 portrait.
+
+    The task bug: at 300px the five action buttons wrap to three rows
+    (~108px) and, together with the sheet head (~45px), overflow the sheet's
+    max-height cap. With the default flex-shrink:1 the column overflows
+    downward and the action row's bottom lands under the sticky tab strip —
+    measured overlap −7.6px at 300×560, −5.5px at 320×568 (before the fix).
+    The fix pins the head and the action row to the top of the sheet
+    (flex-shrink:0) and raises the cap to 30dvh, so the body scrolls under
+    them and the action row's bottom sits above the strip.
+
+    These widths are not in the built-in MOBILE_PROFILES, so the page is
+    built from an explicit viewport. Landscape is asserted only to be
+    un-regressed (the drawer is full-height; the strip is a right-side
+    handle that never sits under the row)."""
+    # (width, height, is_landscape)
+    cases = [
+        (300, 560, False),   # the reported failing width
+        (300, 640, False),
+        (320, 568, False),
+        (360, 640, False),
+        (390, 844, False),
+        (560, 300, True),    # landscape control (must not regress)
+    ]
+    for width, height, landscape in cases:
+        context = browser.new_context(
+            viewport={"width": width, "height": height},
+            is_mobile=True, has_touch=True,
+        )
+        page = context.new_page()
+        try:
+            _, (box_id,) = _create_layout_with_block(page, [
+                {"block_type": "box", "x": 2, "y": 2, "width": 16, "height": 6},
+            ])
+            _select_block(page, box_id)
+
+            panel = page.locator(".block-props")
+            expect(panel).to_be_visible()
+            actions = page.locator(".block-props__actions")
+            expect(actions).to_be_visible()
+            tabs = page.locator(".mobile-tabs")
+            expect(tabs).to_be_visible()
+
+            abox = actions.bounding_box()
+            tabs_box = tabs.bounding_box()
+            assert abox is not None and tabs_box is not None
+
+            if landscape:
+                # Landscape drawer: the strip is a top-right handle inside
+                # the full-height drawer; the action row must simply stay
+                # inside the viewport (no bottom band to clear).
+                assert abox["x"] >= -1 and abox["x"] + abox["width"] <= width + 1, \
+                    f"landscape {width}x{height}: action row off-screen horizontally: {abox}"
+                assert abox["y"] >= -1 and abox["y"] + abox["height"] <= height + 1, \
+                    f"landscape {width}x{height}: action row off-screen vertically: {abox}"
+                continue
+
+            # Portrait: the action row's bottom must sit at or above the
+            # strip's top edge (no overlap), and the row must be inside the
+            # panel (not clipped past its bottom).
+            actions_bottom = abox["y"] + abox["height"]
+            strip_top = tabs_box["y"]
+            assert actions_bottom <= strip_top + 1, (
+                f"{width}x{height}: the action row bottom ({actions_bottom:.1f}) "
+                f"overlaps the tab strip (top {strip_top:.1f}) — the action row "
+                "is under the Palette/Elements/Properties row (the task bug)"
+            )
+            # The whole row must be inside the viewport.
+            assert abox["y"] >= -1 and actions_bottom <= height + 1, \
+                f"{width}x{height}: the action row is not fully inside the viewport: {abox}"
+
+            # Hit-test at the row's centre: the top-most element there must
+            # belong to the action row (the row itself or one of its
+            # buttons), never a tab of the strip.
+            hit = page.evaluate(
+                """() => {
+                    const a = document.querySelector('.block-props__actions').getBoundingClientRect();
+                    const el = document.elementFromPoint(
+                        Math.round(a.left + a.width / 2), Math.round(a.top + a.height / 2));
+                    return el ? (el.className || el.tagName) : null;
+                }"""
+            )
+            assert hit and ("block-props__actions" in hit or "action-btn" in hit), (
+                f"{width}x{height}: the action row centre is covered: "
+                f"elementFromPoint -> {hit!r}"
+            )
+
+            # The Properties button (the last one, the one that overflowed
+            # in the PR #18 regression) must be hit-testable at its centre.
+            props_btn = page.locator(".block-props .action-btn.props-modal-btn")
+            pbox = props_btn.bounding_box()
+            assert pbox is not None
+            assert pbox["y"] >= -1 and pbox["y"] + pbox["height"] <= height + 1, \
+                f"{width}x{height}: the Properties button is off-screen: {pbox}"
+            hit_btn = page.evaluate(
+                """() => {
+                    const b = document.querySelector('.block-props .action-btn.props-modal-btn').getBoundingClientRect();
+                    const el = document.elementFromPoint(
+                        Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2));
+                    return el ? (el.className || el.tagName) : null;
+                }"""
+            )
+            assert hit_btn and "props-modal-btn" in hit_btn, (
+                f"{width}x{height}: the Properties button is not tappable: "
+                f"elementFromPoint -> {hit_btn!r}"
+            )
+        finally:
+            context.close()
+            requests.delete(f"{BASE_URL}/api/test/cleanup", timeout=5)
+
+
 def test_desktop_layout_unchanged(page: Page):
     """The desktop editor keeps the sidebar column and the floating panel
     (the mobile rules live only under media queries)."""

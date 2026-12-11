@@ -536,6 +536,71 @@ def test_props_modal_clears_the_tab_strip_in_portrait():
         "the portrait modal max-height must still subtract the safe-area inset"
 
 
+def test_props_actions_row_clears_the_tab_strip_in_portrait():
+    """In portrait the properties SHEET's action row (Duplicate / Copy /
+    Delete / Edit text / Properties) must stay fully visible and tappable
+    ABOVE the tab strip — including at the narrow 300px width the user
+    reported.
+
+    The sheet is a flex column with a hard max-height. On a 300px portrait
+    screen the five buttons wrap to three rows (~108px) and, together with
+    the head (~45px), overflow the 26dvh cap (145.6px on a 560px viewport).
+    With the default flex-shrink:1 the action row shrinks only to its wrap
+    content, so the column overflows downward and the action row's bottom
+    lands on (and under) the sticky tab strip — measured overlap −7.6px at
+    300×560, −5.5px at 320×568. The fix pins the head and the action row to
+    the top of the sheet (flex-shrink:0, so the body scrolls under them)
+    and raises the cap to 30dvh. --kb-inset and env(safe-area-inset-bottom)
+    are already reserved by the sheet's bottom offset in the combined
+    mobile block. The behavioural check (rect + elementFromPoint at 300px)
+    lives in tests/e2e/test_mobile_layout.py.
+    """
+    body = _mobile_media_body()
+    # There may be more than one portrait-only @media block inside the mobile
+    # block (the modal override and the sheet/action-row override) — join all
+    # of them so the assertions below see every portrait rule.
+    portrait_bodies = re.findall(
+        r"@media\s*\(max-width:\s*767px\)\s*and\s*\(orientation:\s*portrait\)\s*\{(.*?)\n    \}",
+        body, re.DOTALL,
+    )
+    assert portrait_bodies, \
+        "no portrait-only @media override inside the mobile block (the action row must clear the strip in portrait)"
+    pbody = "\n".join(portrait_bodies)
+
+    # The action row and the head are pinned to the top of the sheet so they
+    # never shrink into / under the tab strip; the body scrolls under them.
+    actions = re.search(r"\.block-props__actions\s*\{([^}]*)\}", pbody)
+    assert actions, "the portrait block must override .block-props__actions"
+    assert re.search(r"flex-shrink:\s*0;", actions.group(1)), \
+        "the portrait action row must be flex-shrink:0 (pinned above the tab strip)"
+
+    head = re.search(r"\.block-props__head\s*\{([^}]*)\}", pbody)
+    assert head, "the portrait block must override .block-props__head"
+    assert re.search(r"flex-shrink:\s*0;", head.group(1)), \
+        "the portrait sheet head must be flex-shrink:0 (so the body scrolls under it)"
+
+    # The sheet cap is raised above 26dvh so head + wrapped action row + a
+    # scrollable body all fit at narrow portrait widths.
+    sheet = re.search(r"\.block-props\s*\{([^}]*)\}", pbody)
+    assert sheet, "the portrait block must override .block-props (raise the cap)"
+    m = re.search(r"max-height:\s*min\(\s*(\d+)dvh", sheet.group(1))
+    assert m, "the portrait sheet cap must be expressed in dvh"
+    assert int(m.group(1)) >= 30, (
+        f"the portrait sheet cap must be >= 30dvh to fit head + wrapped action "
+        f"row + a scrollable body at 300px (found {m.group(1)}dvh)")
+
+    # Landscape must stay untouched: the drawer there is full-height
+    # (max-height:none) and the strip is a right-side handle, so the
+    # portrait-only pin must NOT leak into the landscape branch.
+    landscape = re.search(
+        r"@media\s*\(max-width:\s*1023px\)\s*and\s*\(orientation:\s*landscape\)\s*\{(.*?)\n\}",
+        EDITOR_CSS, re.DOTALL,
+    )
+    assert landscape, "no landscape @media block (the drawer geometry must stay as-is)"
+    assert not re.search(r"\.block-props__actions\s*\{[^}]*flex-shrink:\s*0", landscape.group(1)), \
+        "the landscape drawer must keep the default action-row flex-shrink (fix is portrait-only)"
+
+
 def test_editor_markup_has_mobile_sheets_and_labels():
     """Both entry templates carry the tab strip, the icon/label twins and
     the aria-labels that make the icon-only header accessible."""
