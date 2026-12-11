@@ -428,6 +428,107 @@ def test_properties_sheet_clears_the_tab_strip(mobile_page: Page):
     )
 
 
+def test_props_modal_clears_the_tab_strip(mobile_page: Page):
+    """The all-properties window (the modal opened from the panel's
+    Properties button) never covers the tab strip in portrait: its lower
+    edge meets the strip's upper edge, the strip stays fully visible and
+    hit-testable, and the window itself is fully inside the viewport.
+
+    The task bug: fix #21 raised the properties SHEET above the strip but
+    left the modal pinned to the viewport bottom, so the dialog (z 300)
+    covered the whole 'Palette/Elements/Properties' row — the strip was
+    neither visible nor tappable under the window (a probe at the strip's
+    centre returned a modal TEXTAREA, not a tab button). Landscape is not
+    affected (the strip is a right-side handle there), so the assertions
+    that depend on the bottom band run in portrait only."""
+    _, (box_id,) = _create_layout_with_block(mobile_page, [
+        {"block_type": "box", "x": 2, "y": 2, "width": 16, "height": 6},
+    ])
+    _select_block(mobile_page, box_id)
+
+    mobile_page.locator(".block-props .action-btn.props-modal-btn").click()
+    dialog = mobile_page.locator(".props-modal__dialog")
+    expect(dialog).to_be_visible()
+    tabs = mobile_page.locator(".mobile-tabs")
+    expect(tabs).to_be_visible()
+
+    dbox = dialog.bounding_box()
+    tabs_box = tabs.bounding_box()
+    viewport = mobile_page.viewport_size
+    assert dbox is not None and tabs_box is not None
+
+    # The window itself must be fully inside the viewport (visible).
+    assert dbox["y"] >= -1, f"the modal top is above the viewport: {dbox}"
+    assert dbox["y"] + dbox["height"] <= viewport["height"] + 1, \
+        f"the modal bottom is below the viewport: {dbox}"
+
+    if _is_landscape(mobile_page):
+        # landscape: the strip is a right-side handle inside the drawer; the
+        # dialog never sits over its bottom band. Only assert the strip is
+        # not covered by the dialog box.
+        overlap = (min(dbox["x"] + dbox["width"], tabs_box["x"] + tabs_box["width"])
+                   - max(dbox["x"], tabs_box["x"])) * \
+                  (min(dbox["y"] + dbox["height"], tabs_box["y"] + tabs_box["height"])
+                   - max(dbox["y"], tabs_box["y"]))
+        assert overlap <= 1, f"landscape: the dialog overlaps the strip box ({overlap}px^2)"
+        return
+
+    # Portrait: the dialog's lower edge meets the strip's upper edge — no
+    # overlap (dialog bottom <= strip top + 1) and no gap (>= strip top - 1).
+    dialog_bottom = dbox["y"] + dbox["height"]
+    strip_top = tabs_box["y"]
+    assert dialog_bottom <= strip_top + 1, (
+        f"the modal bottom ({dialog_bottom:.1f}) overlaps the tab strip "
+        f"(top {strip_top:.1f}) — the window covers the Palette/Elements/"
+        f"Properties row (the task bug)"
+    )
+    assert dialog_bottom >= strip_top - 1, (
+        f"the modal bottom ({dialog_bottom:.1f}) leaves a gap above the tab "
+        f"strip (top {strip_top:.1f}) — the strip pokes above the window edge"
+    )
+
+    # The strip must be fully inside the viewport and hit-testable: a probe
+    # at its centre resolves to a tab button, not to modal content.
+    assert tabs_box["y"] >= -1 and tabs_box["y"] + tabs_box["height"] <= viewport["height"] + 1, \
+        f"the tab strip is not fully inside the viewport: {tabs_box}"
+    hit = mobile_page.evaluate(
+        """() => {
+            const t = document.querySelector('.mobile-tabs').getBoundingClientRect();
+            const el = document.elementFromPoint(
+                Math.round(t.left + t.width / 2), Math.round(t.top + t.height / 2));
+            return el ? (el.className || el.tagName) : null;
+        }"""
+    )
+    assert hit and "mobile-tab" in hit, (
+        f"the tab strip centre is covered by the modal: elementFromPoint -> {hit!r}"
+    )
+
+
+def test_tab_tap_closes_the_modal(mobile_page: Page):
+    """With the modal open the strip is visible and tappable (see
+    test_props_modal_clears_the_tab_strip), so tapping a tab must dismiss
+    the modal and switch the sheet — otherwise the modal (z 300) would sit
+    on top of the sheet the tab just opened.
+
+    Portrait only: in landscape the strip is a right-side handle under the
+    full-height drawer, so a tab is not reachable while the modal is open
+    (the dimming closes the modal instead) — landscape is not part of this
+    bug (the user confirmed the overlap is portrait-only)."""
+    if _is_landscape(mobile_page):
+        return
+    _, (box_id,) = _create_layout_with_block(mobile_page, [
+        {"block_type": "box", "x": 2, "y": 2, "width": 16, "height": 6},
+    ])
+    _select_block(mobile_page, box_id)
+    mobile_page.locator(".block-props .action-btn.props-modal-btn").click()
+    dialog = mobile_page.locator(".props-modal__dialog")
+    expect(dialog).to_be_visible()
+
+    mobile_page.locator(".mobile-tab--palette").click()
+    expect(dialog).to_be_hidden()
+    assert _app_state(mobile_page)["sheet"] == "palette"
+
+
 def test_desktop_layout_unchanged(page: Page):
     """The desktop editor keeps the sidebar column and the floating panel
     (the mobile rules live only under media queries)."""

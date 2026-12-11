@@ -1425,6 +1425,30 @@ body.file-drop-active::after {
         border-right: none;
         border-bottom: none;
     }
+    /* Portrait only: the modal must clear the tab strip. The strip is the
+       always-visible handle of the bottom sheets, so the whole modal
+       container (dialog AND its dimming) sits above it — the tabs stay
+       visible AND tappable while the window is open (the strip is not
+       dimmed, so a tap switches the sheet instead of closing the modal;
+       setMobileSheet closes the modal itself). The dialog is a
+       position:relative flex item pinned to the container's bottom edge,
+       so the container's bottom offset already lifts it by the strip
+       height; --kb-inset then lifts it above the keyboard on top of that.
+       (The landscape branch below keeps the full-height drawer geometry —
+       there the strip is a right-side handle and never sits under the
+       dialog, so nothing is reserved.) */
+    @media (max-width: 767px) and (orientation: portrait) {
+        .props-modal {
+            bottom: calc(var(--mobile-tabbar-h) + env(safe-area-inset-bottom));
+        }
+        .props-modal__dialog {
+            bottom: var(--kb-inset, 0px);
+            max-height: calc(100vh - 96px - var(--mobile-tabbar-h)
+                         - var(--kb-inset, 0px) - env(safe-area-inset-bottom));
+            max-height: calc(100dvh - 96px - var(--mobile-tabbar-h)
+                         - var(--kb-inset, 0px) - env(safe-area-inset-bottom));
+        }
+    }
     /* Шапка — хендл свайпа вниз (touch-action: none — жест не должен
        уйти в прокрутку страницы/листа). */
     .props-modal__head {

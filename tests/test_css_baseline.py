@@ -499,6 +499,43 @@ def test_props_modal_dialog_bottom_reserves_keyboard_and_safe_area():
         "the mobile modal dialog max-height must subtract both kb-inset and the safe-area inset"
 
 
+def test_props_modal_clears_the_tab_strip_in_portrait():
+    """In portrait the all-properties window sits ABOVE the tab strip: the
+    modal container's bottom offset reserves --mobile-tabbar-h (plus the
+    safe-area inset), and the dialog's max-height subtracts it too, so the
+    dialog's lower edge meets the strip's upper edge instead of covering it.
+
+    This is the regression the task reports: fix #21 raised the properties
+    SHEET (.block-props) above the strip but left the modal pinned to the
+    viewport bottom, so the dialog (z-index 300) covered the whole
+    'Palette/Elements/Properties' row — the strip was neither visible nor
+    tappable under the window. The strip is the always-visible handle of the
+    bottom sheets, so the window must clear it in every orientation."""
+    body = _mobile_media_body()
+    portrait = re.search(
+        r"@media\s*\(max-width:\s*767px\)\s*and\s*\(orientation:\s*portrait\)\s*\{(.*?)\n    \}",
+        body, re.DOTALL,
+    )
+    assert portrait, \
+        "no portrait-only @media override inside the mobile block (the modal must clear the strip in portrait)"
+    pbody = portrait.group(1)
+
+    modal = re.search(r"\.props-modal\s*\{([^}]*)\}", pbody)
+    assert modal, "the portrait block must override .props-modal (lift the whole container, dimming included)"
+    assert re.search(r"bottom:\s*calc\(var\(--mobile-tabbar-h\)", modal.group(1)), \
+        "the portrait modal container must reserve --mobile-tabbar-h so the strip stays visible and tappable"
+
+    dialog = re.search(r"\.props-modal__dialog\s*\{([^}]*)\}", pbody)
+    assert dialog, "the portrait block must override .props-modal__dialog"
+    assert re.search(r"max-height:\s*calc\(100dvh - 96px - var\(--mobile-tabbar-h\)", dialog.group(1)), \
+        "the portrait modal max-height must subtract --mobile-tabbar-h (the dialog must never reach the strip)"
+    # the keyboard inset is still reserved on top of the strip height
+    assert re.search(r"bottom:\s*var\(--kb-inset, 0px\)", dialog.group(1)), \
+        "the portrait modal dialog must still rise above the keyboard (--kb-inset)"
+    assert "env(safe-area-inset-bottom)" in dialog.group(1), \
+        "the portrait modal max-height must still subtract the safe-area inset"
+
+
 def test_editor_markup_has_mobile_sheets_and_labels():
     """Both entry templates carry the tab strip, the icon/label twins and
     the aria-labels that make the icon-only header accessible."""
