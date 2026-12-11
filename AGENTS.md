@@ -26,7 +26,7 @@ boxframe/
 │   ├── static/                 # Статика
 │   │   ├── css/style.css       # Dark theme
 │   │   ├── css/editor.css      # Стили редактора (общие для web и static)
-│   │   ├── fonts/              # Веб-шрифт JetBrains Mono (subset woff2 + OFL-лицензия)
+│   │   ├── fonts/              # Веб-шрифт JetBrains Mono (полный Regular woff2 + OFL-лицензия)
 │   │   ├── editor/index.html   # Статический редактор (без бэкенда)
 │   │   └── js/
 │   │       ├── alpine.min.js   # Alpine.js (вендор, без CDN)

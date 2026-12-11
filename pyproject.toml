@@ -30,6 +30,10 @@ dev = [
     "pytest-playwright>=0.4.4",
     # e2e tests talk to the running server over HTTP
     "requests>=2.32",
+    # cmap coverage check of the shipped web-font (test_css_baseline.py);
+    # brotli is needed to decode the woff2 container
+    "fonttools>=4.50",
+    "brotli>=1.0",
 ]
 
 [project.scripts]
