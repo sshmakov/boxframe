@@ -105,6 +105,30 @@ def _create_project_with_block(
     return layout_id, block_id
 
 
+def _wait_for_block_content(page: Page, layout_id: str, block_id: str,
+                            expected: str) -> str:
+    """Poll the layout until the block's stored content equals `expected`.
+
+    The inline editor closes as soon as the commit starts: `_commitEdit()`
+    clears `editingBlock` synchronously and only then awaits
+    `store.updateBlock()`, so the overlay is hidden while the PUT is still
+    in flight. Reading the DB right after the overlay disappears can
+    therefore observe the previous content — the flake. The same polling
+    is already used by the sibling inline tests; this is the shared helper.
+    The final assertion is unchanged (exact content), so a real save bug
+    still fails the test — it only waits for the write to land.
+    """
+    content = None
+    for _ in range(20):
+        r = requests.get(f"{BASE_URL}/api/layouts/{layout_id}", timeout=5)
+        block = next(b for b in r.json()["blocks"] if b["id"] == block_id)
+        content = block["content"]
+        if content == expected:
+            break
+        page.wait_for_timeout(100)
+    return content
+
+
 def test_editor_page_loads(page: Page):
     """Test that the editor page loads (404 for non-existent layout is expected)."""
     page.goto(f"{BASE_URL}/layout/00000000-0000-0000-0000-000000000000")
@@ -191,9 +215,10 @@ def test_blur_saves_block_content(page: Page):
     page.locator(".editor-sidebar .section-title").first.click()
 
     expect(page.locator(".block-edit-overlay")).not_to_be_visible()
-    r = requests.get(f"{BASE_URL}/api/layouts/{layout_id}", timeout=5)
-    block = next(b for b in r.json()["blocks"] if b["id"] == block_id)
-    assert block["content"] == "Saved on blur"
+
+    # The overlay hides before the PUT lands (see _wait_for_block_content).
+    content = _wait_for_block_content(page, layout_id, block_id, "Saved on blur")
+    assert content == "Saved on blur"
 
 
 def test_shift_enter_inserts_newline(page: Page):
@@ -214,9 +239,9 @@ def test_shift_enter_inserts_newline(page: Page):
     textarea.press("Enter")
     expect(page.locator(".block-edit-overlay")).not_to_be_visible()
 
-    r = requests.get(f"{BASE_URL}/api/layouts/{layout_id}", timeout=5)
-    block = next(b for b in r.json()["blocks"] if b["id"] == block_id)
-    assert block["content"] == "line one\nline two"
+    # The overlay hides before the PUT lands (see _wait_for_block_content).
+    content = _wait_for_block_content(page, layout_id, block_id, "line one\nline two")
+    assert content == "line one\nline two"
 
 
 def test_double_click_other_block_commits_first_edit(page: Page):
