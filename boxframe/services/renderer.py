@@ -1621,17 +1621,24 @@ class PseudoGraphicRenderer:
 
     def _draw_content(self, block: RenderBlock) -> None:
         """Place block content inside its border area."""
-        # Clamp block position and size to grid (same logic as _draw_border)
-        x = max(0, min(block.x, self.grid_width - 2))
-        y = max(0, min(block.y, self.grid_height - 2))
+        # The content is inset by one cell where a border is drawn
+        has_border = block.border_style != "none"
+
+        # Clamp block position to the grid. A framed block needs at least
+        # 2 cells (border + content), so its origin clamps to grid - 2
+        # (same logic as _draw_border). A borderless block occupies a
+        # single row/column, so it may start on the last row/column
+        # (grid - 1): clamping it to grid - 2 would shift its glyphs one
+        # cell up/left relative to the HTML overlay and the editor's
+        # outline, which use the saved y/x without any clamp.
+        x = max(0, min(block.x, self.grid_width - (2 if has_border else 1)))
+        y = max(0, min(block.y, self.grid_height - (2 if has_border else 1)))
         w = min(block.width, self.grid_width - x)
         h = min(block.height, self.grid_height - y)
 
         if w < 1 or h < 1:
             return
 
-        # The content is inset by one cell where a border is drawn
-        has_border = block.border_style != "none"
         if has_border and (w < 2 or h < 2):
             return
 

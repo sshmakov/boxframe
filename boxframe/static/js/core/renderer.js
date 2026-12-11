@@ -1212,15 +1212,23 @@
     }
 
     function drawContent(block, grid, gw, gh, clip) {
-        var x = Math.max(0, Math.min(block.x, gw - 2));
-        var y = Math.max(0, Math.min(block.y, gh - 2));
+        // The content is inset by one cell where a border is drawn
+        var hasBorder = block.border_style !== "none";
+
+        // Clamp block position to the grid. A framed block needs at least
+        // 2 cells (border + content), so its origin clamps to grid - 2
+        // (same logic as drawBorder). A borderless block occupies a single
+        // row/column, so it may start on the last row/column (grid - 1):
+        // clamping it to grid - 2 would shift its glyphs one cell up/left
+        // relative to the HTML overlay and the editor's outline, which use
+        // the saved y/x without any clamp.
+        var x = Math.max(0, Math.min(block.x, gw - (hasBorder ? 2 : 1)));
+        var y = Math.max(0, Math.min(block.y, gh - (hasBorder ? 2 : 1)));
         var w = Math.min(block.width, gw - x);
         var h = Math.min(block.height, gh - y);
 
         if (w < 1 || h < 1) return;
 
-        // The content is inset by one cell where a border is drawn
-        var hasBorder = block.border_style !== "none";
         if (hasBorder && (w < 2 || h < 2)) return;
 
         var contentX = x + (hasBorder ? 1 : 0);
