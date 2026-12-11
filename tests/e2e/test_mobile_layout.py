@@ -370,6 +370,64 @@ def test_keyboard_inset_raises_the_sheets(mobile_page: Page):
     assert "px" in bottom
 
 
+def test_properties_sheet_clears_the_tab_strip(mobile_page: Page):
+    """The properties sheet (the element-properties window) never overlaps
+    the tab strip: its lower edge sits exactly at the strip's upper edge
+    — no 6px+safe-area band of the strip poking under the sheet's rounded
+    bottom corners (the task bug: "окно со свойствами перекрывается строкой
+    с кнопками Palette/Elements/Properties")."""
+    _, (box_id,) = _create_layout_with_block(mobile_page, [
+        {"block_type": "box", "x": 2, "y": 2, "width": 16, "height": 6},
+    ])
+    _select_block(mobile_page, box_id)
+
+    panel = mobile_page.locator(".block-props")
+    expect(panel).to_be_visible()
+    assert _app_state(mobile_page)["sheet"] == "props"
+
+    viewport = mobile_page.viewport_size
+    if _is_landscape(mobile_page):
+        # landscape: drawers are full-height right-side panels; the tab
+        # strip is hidden under the props drawer (z-index), no bottom band.
+        return
+
+    panel_box = panel.bounding_box()
+    assert panel_box is not None
+    tabs = mobile_page.locator(".mobile-tabs")
+    expect(tabs).to_be_visible()
+    tabs_box = tabs.bounding_box()
+    assert tabs_box is not None
+
+    # The strip's height must be exactly the tabbar variable (52px on the
+    # default profile; allow sub-pixel rounding) — no safe-area padding
+    # inflating its box past the sheet's bottom offset.
+    tabbar_h = mobile_page.evaluate(
+        "() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--mobile-tabbar-h'))"
+    )
+    assert abs(tabs_box["height"] - tabbar_h) <= 1, (
+        f"the tab strip is {tabs_box['height']}px tall, expected {tabbar_h}px "
+        "(its box must not carry the safe-area inset — the sheet's bottom offset reserves it)"
+    )
+
+    # The sheet's bottom edge must meet the strip's top edge: zero overlap
+    # (sheet bottom >= strip top - 1) and zero gap (sheet bottom <= strip top + 1).
+    sheet_bottom = panel_box["y"] + panel_box["height"]
+    strip_top = tabs_box["y"]
+    assert sheet_bottom >= strip_top - 1, (
+        f"the properties sheet bottom ({sheet_bottom:.1f}) overlaps the tab strip "
+        f"(top {strip_top:.1f}) — the tab row visually intrudes under the window"
+    )
+    assert sheet_bottom <= strip_top + 1, (
+        f"the properties sheet bottom ({sheet_bottom:.1f}) leaves a gap above the "
+        f"tab strip (top {strip_top:.1f}) — the strip pokes above the window edge"
+    )
+    # And the strip itself must be fully inside the viewport (its own bottom
+    # is the sheet's bottom offset: keyboard + tabbar + safe-area).
+    assert tabs_box["y"] >= -1 and tabs_box["y"] + tabs_box["height"] <= viewport["height"] + 1, (
+        f"the tab strip is not fully inside the viewport: {tabs_box}"
+    )
+
+
 def test_desktop_layout_unchanged(page: Page):
     """The desktop editor keeps the sidebar column and the floating panel
     (the mobile rules live only under media queries)."""

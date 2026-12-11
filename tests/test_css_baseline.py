@@ -444,6 +444,61 @@ def test_keyboard_inset_variable_used():
         "editor.js must publish the keyboard inset as --kb-inset"
 
 
+def test_mobile_tabbar_height_is_exact_and_safe_area_free():
+    """The mobile tab strip is exactly --mobile-tabbar-h tall (box-sizing
+    border-box) and carries NO env(safe-area-inset-bottom) of its own: the
+    safe-area inset is reserved once, by the bottom offset of the sheets
+    (.editor-sidebar / .block-props / .props-modal__dialog). If the strip
+    also added the inset to its own box (min-height + padding-bottom), its
+    box grew 6+safe px past the 52px the sheets' bottom offset reserves —
+    the strip's bottom band then poked under the properties sheet's lower
+    edge and the tab row visually overlapped the properties window (the
+    task bug)."""
+    body = _mobile_media_body()
+    tabs = re.search(r"\.mobile-tabs\s*\{([^}]*)\}", body)
+    assert tabs, "no .mobile-tabs rule inside the mobile media block"
+    rules = tabs.group(1)
+    assert re.search(r"height:\s*var\(--mobile-tabbar-h\);", rules), \
+        "the mobile tab strip must be exactly --mobile-tabbar-h tall (height:)"
+    assert re.search(r"box-sizing:\s*border-box;", rules), \
+        "the mobile tab strip must box-sizing: border-box so the height counts padding"
+    assert "env(safe-area-inset-bottom)" not in rules, \
+        "the mobile tab strip must not add its own safe-area inset (the sheets' bottom offset reserves it once)"
+
+
+def test_properties_sheet_bottom_matches_tabbar_height():
+    """The properties sheet's bottom offset reserves exactly the tab strip
+    height (--mobile-tabbar-h) plus the keyboard inset and the safe-area
+    inset — the same single source of truth as the strip's height, so the
+    sheet's lower edge meets the strip's upper edge with zero overlap and
+    zero gap."""
+    body = _mobile_media_body()
+    panel = re.search(r"\.block-props\s*\{([^}]*)\}", body)
+    assert panel, "no .block-props rule inside the mobile media block"
+    rules = panel.group(1)
+    assert re.search(r"bottom:\s*calc\(var\(--kb-inset, 0px\) \+ var\(--mobile-tabbar-h\)", rules), \
+        "the properties sheet bottom must reserve --mobile-tabbar-h (exact strip height)"
+    assert "env(safe-area-inset-bottom)" in rules, \
+        "the properties sheet bottom must also reserve the safe-area inset"
+
+
+def test_props_modal_dialog_bottom_reserves_keyboard_and_safe_area():
+    """The all-properties modal dialog on a phone rises above the on-screen
+    keyboard and the home-indicator safe band: its bottom offset and its
+    max-height both subtract var(--kb-inset) and env(safe-area-inset-bottom).
+    Without the bottom offset the dialog stayed pinned to the layout-viewport
+    bottom and its lower band hid behind the keyboard / in the safe band —
+    the same 'window overlapped by the bottom UI' bug as the properties sheet."""
+    body = _mobile_media_body()
+    dialog = re.search(r"\.props-modal__dialog\s*\{([^}]*)\}", body)
+    assert dialog, "no .props-modal__dialog rule inside the mobile media block"
+    rules = dialog.group(1)
+    assert re.search(r"bottom:\s*calc\(var\(--kb-inset, 0px\) \+ env\(safe-area-inset-bottom\)\);", rules), \
+        "the mobile modal dialog must have a bottom offset (keyboard + safe-area)"
+    assert re.search(r"max-height:\s*calc\(100dvh - 96px - var\(--kb-inset, 0px\)", rules), \
+        "the mobile modal dialog max-height must subtract both kb-inset and the safe-area inset"
+
+
 def test_editor_markup_has_mobile_sheets_and_labels():
     """Both entry templates carry the tab strip, the icon/label twins and
     the aria-labels that make the icon-only header accessible."""
