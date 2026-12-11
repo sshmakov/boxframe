@@ -4713,3 +4713,97 @@ def test_attached_chrome_early_return_tiny_box():
     art = _render(blocks)
     assert art.split("\n") == ["┌────┐", "└────┘"]
     assert "H" not in art
+
+
+# ── Borderless blocks on the last canvas row/column (clamp by border need) ─
+#
+# The ASCII layer clamps a block's origin to the grid. A framed block needs
+# at least 2 cells (border + content) so its origin clamps to grid - 2; a
+# borderless block occupies a single row/column and must be allowed to start
+# on the last one (grid - 1). Clamping it to grid - 2 shifted its glyphs one
+# cell up/left relative to the HTML overlay and the editor's outline, which
+# use the saved y/x without any clamp.
+
+
+def _glyph_row(art: str, needle: str) -> int:
+    """Index of the ASCII row containing `needle` (raises if absent)."""
+    for i, line in enumerate(art.split("\n")):
+        if needle in line:
+            return i
+    raise AssertionError(f"{needle!r} not found in the ASCII output")
+
+
+def _overlay_top(html: str) -> float:
+    """The `top:` pixel of the (single) root block in the HTML preview."""
+    marker = "top:"
+    i = html.index(marker) + len(marker)
+    end = html.index("px", i)
+    return float(html[i:end])
+
+
+def test_borderless_text_on_last_row_matches_overlay():
+    """A one-row borderless `text` at y = canvas_height - 1 draws its glyphs
+    on that row — no shift up relative to the HTML overlay."""
+    blocks = [{
+        "block_type": "text", "x": 5, "y": 39, "width": 6, "height": 1,
+        "content": "Hello", "border_style": "none",
+    }]
+    art = _render(blocks, width=40, height=40)
+    row = _glyph_row(art, "Hello")
+    assert row == 39  # the saved y, not grid_height - 2 = 38
+    # The overlay uses the saved y without a clamp — ASCII and overlay agree.
+    html = PseudoGraphicRenderer.render_html_preview([{"id": "b1", **blocks[0]}], 40, 40)
+    assert _overlay_top(html) == 16 + 39 * 14.4
+
+
+def test_borderless_box_h1_on_last_row_matches_overlay():
+    """Same for a borderless `box` with h=1: content on the last row."""
+    blocks = [{
+        "block_type": "box", "x": 5, "y": 39, "width": 6, "height": 1,
+        "content": "Hello", "border_style": "none",
+    }]
+    art = _render(blocks, width=40, height=40)
+    row = _glyph_row(art, "Hello")
+    assert row == 39
+    html = PseudoGraphicRenderer.render_html_preview([{"id": "b1", **blocks[0]}], 40, 40)
+    assert _overlay_top(html) == 16 + 39 * 14.4
+
+
+def test_borderless_block_on_last_column_matches_overlay():
+    """X-symmetric: a borderless block starting on the last column
+    (grid_width - 1, the 80-column default floor) is not shifted left."""
+    blocks = [{
+        "block_type": "text", "x": 79, "y": 5, "width": 1, "height": 1,
+        "content": "H", "border_style": "none",
+    }]
+    art = _render(blocks, width=40, height=40)
+    line = art.split("\n")[5]
+    assert len(line) == 80  # the glyph sits on column 79, not 78
+    assert line[79] == "H"
+    html = PseudoGraphicRenderer.render_html_preview([{"id": "b1", **blocks[0]}], 40, 40)
+    i = html.index("left:") + 5
+    left = float(html[i:html.index("px", i)])
+    assert left == 16 + 79 * 12.0
+
+
+def test_framed_block_last_row_clamp_unchanged():
+    """Blocks WITH a border keep the old clamp (grid - 2): a framed h=1
+    block on the last row still draws nothing (border + content need 2
+    rows) — no regression from the borderless relaxation."""
+    blocks = [{
+        "block_type": "box", "x": 5, "y": 39, "width": 6, "height": 1,
+        "content": "Hello", "border_style": "solid",
+    }]
+    art = _render(blocks, width=40, height=40)
+    assert "Hello" not in art
+
+
+def test_framed_block_grows_canvas_not_clamped():
+    """A framed block that needs 2 rows at the bottom edge grows the canvas
+    instead of being clamped (unchanged behaviour)."""
+    blocks = [{
+        "block_type": "text", "x": 5, "y": 39, "width": 7, "height": 3,
+        "content": "Hello", "border_style": "solid",
+    }]
+    art = _render(blocks, width=40, height=40)
+    assert _glyph_row(art, "Hello") == 40  # framed: y+1, canvas grew to 42 rows

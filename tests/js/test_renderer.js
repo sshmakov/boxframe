@@ -4052,3 +4052,83 @@ test("degradation: attachment lost for a tiny box (early return)", () => {
     assert.deepEqual(ls, ["┌────┐", "└────┘"]);
     assert.ok(!ls.join("\n").includes("H"));
 });
+
+// ── Borderless blocks on the last canvas row/column (clamp by border need) ─
+//
+// The ASCII layer clamps a block's origin to the grid. A framed block needs
+// at least 2 cells (border + content) so its origin clamps to grid - 2; a
+// borderless block occupies a single row/column and must be allowed to start
+// on the last one (grid - 1). Clamping it to grid - 2 shifted its glyphs one
+// cell up/left relative to the HTML overlay and the editor's outline, which
+// use the saved y/x without any clamp. Mirrors tests/test_renderer.py.
+
+function glyphRow(art, needle) {
+    const ls = lines(art);
+    for (let i = 0; i < ls.length; i++) {
+        if (ls[i].includes(needle)) return i;
+    }
+    throw new Error(`"${needle}" not found in the ASCII output`);
+}
+
+function overlayTop(html) {
+    const i = html.indexOf("top:") + 4;
+    return parseFloat(html.slice(i, html.indexOf("px", i)));
+}
+
+test("borderless text on the last row matches the overlay", () => {
+    // One-row borderless `text` at y = canvas_height - 1: glyphs on that
+    // row — no shift up relative to the HTML overlay.
+    const blocks = [
+        { id: "b1", block_type: "text", x: 5, y: 39, width: 6, height: 1,
+          content: "Hello", border_style: "none" },
+    ];
+    const art = render(blocks, 40, 40);
+    assert.equal(glyphRow(art, "Hello"), 39); // the saved y, not gh - 2 = 38
+    const html = PG.renderHtmlPreview(blocks);
+    assert.equal(overlayTop(html), 16 + 39 * 14.4);
+});
+
+test("borderless box h=1 on the last row matches the overlay", () => {
+    const blocks = [
+        { id: "b1", block_type: "box", x: 5, y: 39, width: 6, height: 1,
+          content: "Hello", border_style: "none" },
+    ];
+    const art = render(blocks, 40, 40);
+    assert.equal(glyphRow(art, "Hello"), 39);
+    const html = PG.renderHtmlPreview(blocks);
+    assert.equal(overlayTop(html), 16 + 39 * 14.4);
+});
+
+test("borderless block on the last column matches the overlay", () => {
+    // X-symmetric: a borderless block on the last column (the 80-column
+    // default floor) is not shifted left.
+    const blocks = [
+        { id: "b1", block_type: "text", x: 79, y: 5, width: 1, height: 1,
+          content: "H", border_style: "none" },
+    ];
+    const ls = lines(render(blocks, 40, 40));
+    assert.equal(ls[5].length, 80); // the glyph sits on column 79, not 78
+    assert.equal(ls[5][79], "H");
+    const html = PG.renderHtmlPreview(blocks);
+    const left = parseFloat(html.slice(html.indexOf("left:") + 5, html.indexOf("px")));
+    assert.equal(left, 16 + 79 * 12.0);
+});
+
+test("framed block on the last row keeps the old clamp", () => {
+    // Blocks WITH a border keep the grid - 2 clamp: a framed h=1 block on
+    // the last row still draws nothing — no regression.
+    const blocks = [
+        { id: "b1", block_type: "box", x: 5, y: 39, width: 6, height: 1,
+          content: "Hello", border_style: "solid" },
+    ];
+    assert.ok(!render(blocks, 40, 40).includes("Hello"));
+});
+
+test("framed block at the bottom edge grows the canvas, not clamped", () => {
+    const blocks = [
+        { id: "b1", block_type: "text", x: 5, y: 39, width: 7, height: 3,
+          content: "Hello", border_style: "solid" },
+    ];
+    const art = render(blocks, 40, 40);
+    assert.equal(glyphRow(art, "Hello"), 40); // framed: y+1, canvas grew
+});

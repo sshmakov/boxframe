@@ -1346,3 +1346,34 @@ def test_parity_attached_corner_html():
             to_nested(blocks)
         ), _note
 
+
+def test_parity_borderless_last_row_column_clamp():
+    """Borderless blocks on the last canvas row/column (clamp by border
+    need, not a hard grid - 2): the Python and JS ASCII output must match.
+
+    A borderless block occupies a single row/column, so its origin may sit
+    on the last one (grid - 1); a framed block still clamps to grid - 2.
+    """
+    cases = [
+        # borderless text on the last row (y = canvas_height - 1)
+        [{"id": "b1", "block_type": "text", "x": 5, "y": 39, "width": 6,
+          "height": 1, "content": "Hello", "border_style": "none", "order": 0}],
+        # borderless box h=1 on the last row
+        [{"id": "b1", "block_type": "box", "x": 5, "y": 39, "width": 6,
+          "height": 1, "content": "Hello", "border_style": "none", "order": 0}],
+        # borderless block on the last column (the 80-column default floor)
+        [{"id": "b1", "block_type": "text", "x": 79, "y": 5, "width": 1,
+          "height": 1, "content": "H", "border_style": "none", "order": 0}],
+        # framed h=1 on the last row still draws nothing (old clamp kept)
+        [{"id": "b1", "block_type": "box", "x": 5, "y": 39, "width": 6,
+          "height": 1, "content": "Hello", "border_style": "solid", "order": 0}],
+        # framed block at the bottom edge grows the canvas (not clamped)
+        [{"id": "b1", "block_type": "text", "x": 5, "y": 39, "width": 7,
+          "height": 3, "content": "Hello", "border_style": "solid", "order": 0}],
+    ]
+    for blocks in cases:
+        py_blocks = [{k: v for k, v in b.items() if k != "id"} for b in blocks]
+        assert render_js(blocks, 40, 40) == PseudoGraphicRenderer.render_simple(
+            py_blocks, 40, 40
+        ), blocks
+
