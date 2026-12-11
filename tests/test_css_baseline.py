@@ -494,16 +494,20 @@ def test_canvas_webfont_is_declared_and_applied():
     lacks those ranges.
 
     Locks in: an @font-face for the family, the canvas selector pulling it
-    in, and the subset woff2 + its OFL licence being shipped in static/.
+    in, and the FULL (not subset) woff2 + its OFL licence being shipped in
+    static/.
     """
-    # @font-face declares the family and points at the shipped subset file
+    # @font-face declares the family and points at the shipped font file
     face = re.search(r"@font-face\s*\{([^}]*)\}", EDITOR_CSS)
     assert face, "no @font-face in editor.css"
     body = face.group(1)
     assert re.search(r"font-family:\s*['\"]?JetBrains Mono", body), \
         "@font-face must declare the 'JetBrains Mono' family"
-    assert "JetBrainsMono-Regular-subset.woff2" in body, \
-        "@font-face must reference the subset woff2"
+    assert "JetBrainsMono-Regular.woff2" in body, \
+        "@font-face must reference the full JetBrainsMono-Regular.woff2"
+    assert "subset" not in body, \
+        "@font-face must not point at a subset build (Cyrillic/arrows " \
+        "would fall back per-character to the system monospace)"
     assert "format(\"woff2\")" in body or "format('woff2')" in body, \
         "@font-face must declare the woff2 format"
     # font-display: swap keeps the canvas readable while the font loads
@@ -519,11 +523,18 @@ def test_canvas_webfont_is_declared_and_applied():
     assert "var(--font-canvas)" in canvas, \
         ".ascii-art must use var(--font-canvas)"
 
-    # the subset font file and its licence are shipped
+    # the full font file and its licence are shipped
     fonts = STATIC / "fonts"
-    woff2 = fonts / "JetBrainsMono-Regular-subset.woff2"
+    woff2 = fonts / "JetBrainsMono-Regular.woff2"
     assert woff2.is_file() and woff2.stat().st_size > 0, \
-        "the subset woff2 must be present in static/fonts/"
+        "the full JetBrainsMono-Regular.woff2 must be present in static/fonts/"
+    # A full JetBrains Mono woff2 is ~68 KB; the old ASCII+box-drawing
+    # subset was ~6.6 KB. The size floor catches an accidental revert to a
+    # narrow subset without needing a font parser in the test deps.
+    assert woff2.stat().st_size > 40_000, \
+        "the shipped woff2 looks like a subset (too small): the full font " \
+        "is required so Cyrillic and arrow glyphs resolve from JetBrains " \
+        "Mono instead of a per-character fallback"
     assert (fonts / "LICENSE.txt").is_file(), \
         "the font licence (SIL OFL 1.1) must ship in static/fonts/"
     lic = (fonts / "LICENSE.txt").read_text(encoding="utf-8")
@@ -532,5 +543,45 @@ def test_canvas_webfont_is_declared_and_applied():
 
     # the relative url resolves identically from both entry points:
     # web (/static/css/ -> /static/fonts/) and static (../css -> ../fonts)
-    assert "../fonts/JetBrainsMono-Regular-subset.woff2" in EDITOR_CSS, \
+    assert "../fonts/JetBrainsMono-Regular.woff2" in EDITOR_CSS, \
         "@font-face must use a relative ../fonts/ url (works from web and file://)"
+
+
+def test_canvas_font_glyph_coverage():
+    """The shipped JetBrains Mono woff2 must actually contain the glyphs
+    the canvas draws — the browser-free equivalent of
+    ``document.fonts.check('12px "JetBrains Mono"', '─')`` and ``'А'``.
+
+    The old subset covered only ASCII + box-drawing, so Cyrillic labels and
+    arrows silently fell back per-character to the system monospace (the
+    "font didn't change" symptom). This reads the cmap of the shipped file
+    and asserts coverage of the ranges the editor relies on.
+    """
+    from fontTools.ttLib import TTFont
+
+    woff2 = STATIC / "fonts" / "JetBrainsMono-Regular.woff2"
+    cmap = TTFont(woff2).getBestCmap()
+
+    # representative glyphs the canvas/labels draw (not just range bounds)
+    required = (
+        "─│┌┐└┘├┤┬┴┼"          # box drawing (solid + junctions)
+        "═║╔╗╚╝╠╣╦╩╬"          # double-line style
+        "┄┆┈┊"                  # dashed / dotted styles
+        "█▀▄▌▐░▒▓"              # block elements (fill)
+        "АБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ"  # Cyrillic uppercase
+        "абвгдеёжзийклмнопрстуфхцчшщъыьэюя"  # Cyrillic lowercase
+        "→←↑↓"                  # arrows
+        "—–…•«»"                # general punctuation
+    )
+    missing = sorted({f"U+{ord(c):04X} ({c})" for c in required
+                      if ord(c) not in cmap})
+    assert not missing, (
+        "the shipped JetBrains Mono woff2 is missing glyphs the canvas "
+        f"draws — they would fall back to the system monospace: {missing}"
+    )
+
+    # full box-drawing and block-element blocks (the renderer's core set)
+    for start, end, label in ((0x2500, 0x257F, "box drawing"),
+                              (0x2580, 0x259F, "block elements")):
+        gaps = [cp for cp in range(start, end + 1) if cp not in cmap]
+        assert not gaps, f"{label} block U+{start:04X}–U+{end:04X} incomplete: {gaps}"

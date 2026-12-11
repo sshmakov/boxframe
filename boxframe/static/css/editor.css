@@ -19,20 +19,29 @@
     --header-pad-x: 20px;
     --header-pad-top: 10px;
     --header-pad-bottom: 12px;
-    /* Гарнитура псевдографики. Веб-шрифт JetBrains Mono подключается ниже
-       (@font-face) и гарантирует, что box-drawing U+2500–U+257F и block
-       elements U+2580–U+259F рисуются непрерывной линией на мобильных
-       браузерах, где системный monospace не покрывает эти диапазоны.
+    /* Гарнитура псевдографики. Веб-шрифт JetBrains Mono (полный файл)
+       подключается ниже (@font-face) и гарантирует, что box-drawing
+       U+2500–U+257F, block elements U+2580–U+259F, кириллица и стрелки
+       рисуются одним шрифтом — непрерывной линией и без per-character
+       фолбэка на системный monospace (на мобильных браузерах, где он не
+       покрывает эти диапазоны, и в лейблах с кириллицей).
        Фолбэки метрически совместимы (advance 0.6em), поэтому при загрузке
        шрифта (FOUT) сетка холста не «прыгает» и замеры charWidth
        остаются корректными. */
     --font-canvas: 'JetBrains Mono', 'Courier New', monospace;
 }
 
-/* ── Web-font: JetBrains Mono (subset) ───────────────────
-   Subset (pyftsubset) оставил ASCII U+0020–U+007E, box-drawing
-   U+2500–U+257F и block elements U+2580–U+259F (~6.6 KB woff2).
-   Путь относительный — разрешается одинаково из web (/static/css/) и
+/* ── Web-font: JetBrains Mono (полный, Regular) ──────────
+   Полный шрифт JetBrains Mono v2.242 (~68 KB woff2) вместо прежнего
+   subset'а (ASCII + box-drawing, ~6.6 KB): subset не покрывал кириллицу
+   и стрелки, поэтому такие глифы фолбэчились на системный monospace
+   (per-character fallback). Полный файл несёт: ASCII U+0020–U+007E,
+   box-drawing U+2500–U+257F и block elements U+2580–U+259F (128/128 и
+   32/32), кириллицу современных алфавитов (А–Я/а–я/ё, украинские єіЇґ),
+   стрелки U+2190–…, общую пунктуацию (— – «» „… • и т.п.). Метрика
+   моноширинная не изменилась (advance 600/1000 upm — как у subset и
+   Courier New), поэтому замеры charWidth/оверлеев не плывут. Путь
+   относительный — разрешается одинаково из web (/static/css/) и
    static (file:// …/css/), оба ведут в …/static/fonts/. Лицензия
    SIL OFL 1.1 — см. static/fonts/LICENSE.txt. */
 @font-face {
@@ -40,7 +49,7 @@
     font-style: normal;
     font-weight: 400;
     font-display: swap;
-    src: url('../fonts/JetBrainsMono-Regular-subset.woff2') format('woff2');
+    src: url('../fonts/JetBrainsMono-Regular.woff2') format('woff2');
 }
 
 /* ── Editor root: full-viewport app layout ─────────────── */
