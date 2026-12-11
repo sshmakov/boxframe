@@ -1039,6 +1039,59 @@ def test_properties_panel_section_order(page: Page):
     ] == ["Style", "Fill", "Text", "Geometry", "Content"]
 
 
+def test_props_panel_actions_fit_inside_panel(page: Page):
+    """Every action button of the floating properties panel — including the
+    last one ("⚙ Properties") — stays inside the panel box.
+
+    Regression: the panel has a fixed width (propsPanelStyle emits
+    width:264px) while the actions row held five buttons in a single
+    non-wrapping flex row, so the row overflowed the panel and the
+    Properties button hung outside its right border. The row now wraps
+    between buttons (white-space: nowrap keeps each label on one line).
+    """
+    layout_id, block_id = _create_project_with_block(page)
+
+    page.locator(f'.block-preview[data-block-id="{block_id}"]').click()
+    panel = page.locator(".block-props")
+    expect(panel).to_be_visible()
+
+    # The floating (non-sheet) variant lives at lg widths (≥1024 — below
+    # that the phone layout turns the panel into a sheet, covered by
+    # tests/e2e/test_mobile_layout.py). Check the default width and the
+    # narrowest desktop width.
+    for width in (1280, 1024):
+        page.set_viewport_size({"width": width, "height": 720})
+        page.wait_for_timeout(200)
+
+        pbox = panel.bounding_box()
+        assert pbox is not None, f"panel has no box at width {width}"
+
+        # The actions row must not overflow its own box (nothing clipped).
+        overflow = page.locator(".block-props__actions").evaluate(
+            "el => el.scrollWidth - el.clientWidth")
+        assert overflow <= 1, (
+            f"actions row overflows its box at viewport width {width}: "
+            f"scrollWidth - clientWidth = {overflow}px")
+
+        # Every button sits strictly inside the panel rectangle.
+        for i in range(page.locator(".block-props .action-btn").count()):
+            btn = page.locator(".block-props .action-btn").nth(i)
+            name = btn.get_attribute("class")
+            bbox = btn.bounding_box()
+            assert bbox is not None, f"{name} has no box at width {width}"
+            assert bbox["x"] >= pbox["x"] - 1, (
+                f"{name} overflows the panel's left edge at width {width}: "
+                f"button x={bbox['x']:.1f} < panel x={pbox['x']:.1f}")
+            assert bbox["x"] + bbox["width"] <= pbox["x"] + pbox["width"] + 1, (
+                f"{name} overflows the panel's right edge at width {width}: "
+                f"button right={bbox['x'] + bbox['width']:.1f} > "
+                f"panel right={pbox['x'] + pbox['width']:.1f}")
+            assert bbox["y"] + bbox["height"] <= pbox["y"] + pbox["height"] + 1, (
+                f"{name} overflows the panel's bottom edge at width {width}: "
+                f"button bottom={bbox['y'] + bbox['height']:.1f} > "
+                f"panel bottom={pbox['y'] + pbox['height']:.1f}")
+
+
 def test_props_modal_esc_closes_modal_then_selection(page: Page):
     """Escape closes the modal first (even from its own fields); the
     second Escape clears the selection (the floating panel hides)."""
