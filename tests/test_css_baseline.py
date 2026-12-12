@@ -664,6 +664,63 @@ def test_props_action_row_is_a_compact_single_row_in_portrait():
         "the landscape drawer must keep the wrapping action row (the compact row is portrait-only)"
 
 
+def test_props_sheet_height_model_is_expressed_with_variables():
+    """The portrait properties sheet's height budget is expressed as named
+    custom properties (a single explicit model), not scattered magic numbers.
+
+    This is the unifying refactor that closes the class of bugs "the
+    properties content overlaps the sticky tab strip / does not fit the
+    screen" in one pass. The sheet is a flex column: a fixed non-shrinking
+    head (--props-head-h) and a fixed non-shrinking single-row action strip
+    (--props-actions-h), and a body that gets the remainder and scrolls with
+    scroll-padding-bottom = --props-body-pad so the last control always
+    lands ABOVE the tab strip. The cap is min(30dvh, --props-sheet-max-h):
+    30dvh keeps the canvas >= 60% (criterion #5), --props-sheet-max-h is the
+    absolute ceiling on tall screens.
+
+    The refactor MUST NOT change the measured heights (verified by the e2e
+    rect measurements before/after) and MUST NOT weaken #21/#22/#24/#25:
+    the action row keeps flex-shrink:0 (never flex-shrink:1 back) and the
+    portrait row keeps flex-wrap:nowrap (never wrap back)."""
+    # The budget variables are declared on :root with concrete values.
+    # (There are several :root blocks; join them so the model block is seen.)
+    roots = "\n".join(m.group(1) for m in re.finditer(r":root\s*\{([^}]*)\}", EDITOR_CSS))
+    for var in ("--props-head-h", "--props-actions-h",
+                "--props-min-control-h", "--props-body-pad",
+                "--props-sheet-max-h"):
+        assert re.search(rf"{var}\s*:\s*\d+px;", roots), \
+            f":root must declare {var} as a concrete px value (the height model)"
+
+    body = _mobile_media_body()
+    portrait_bodies = re.findall(
+        r"@media\s*\(max-width:\s*767px\)\s*and\s*\(orientation:\s*portrait\)\s*\{(.*?)\n    \}",
+        body, re.DOTALL,
+    )
+    assert portrait_bodies, "no portrait-only @media override inside the mobile block"
+    pbody = "\n".join(portrait_bodies)
+
+    # The cap references the model variable (not a bare 280px literal).
+    sheet = re.search(r"\.block-props\s*\{([^}]*)\}", pbody)
+    assert sheet, "the portrait block must override .block-props"
+    assert re.search(r"max-height:\s*min\(\s*30dvh,\s*var\(--props-sheet-max-h\)\s*\);",
+                     sheet.group(1)), \
+        "the portrait sheet cap must be min(30dvh, var(--props-sheet-max-h))"
+
+    # The body scroll-padding is the model variable (not a bare 8px literal).
+    body_rule = re.search(r"\.block-props__body\s*\{([^}]*)\}", pbody)
+    assert body_rule, "the portrait block must override .block-props__body"
+    assert re.search(r"scroll-padding-bottom:\s*var\(--props-body-pad\);",
+                     body_rule.group(1)), \
+        "the portrait body scroll-padding-bottom must use var(--props-body-pad)"
+
+    # The #24/#25 pins survive the refactor (no flex-shrink:1 / wrap back).
+    actions = re.search(r"\.block-props__actions\s*\{([^}]*)\}", pbody)
+    assert actions and re.search(r"flex-shrink:\s*0;", actions.group(1)), \
+        "#24 invariant: the portrait action row must keep flex-shrink:0"
+    assert actions and re.search(r"flex-wrap:\s*nowrap;", actions.group(1)), \
+        "#25 invariant: the portrait action row must keep flex-wrap:nowrap"
+
+
 def test_editor_markup_has_mobile_sheets_and_labels():
     """Both entry templates carry the tab strip, the icon/label twins and
     the aria-labels that make the icon-only header accessible."""

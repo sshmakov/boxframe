@@ -1265,9 +1265,40 @@ body.file-drop-active::after {
    макета. Клавиатура: листы поднимаются над ней (--kb-inset ставит JS из
    visualViewport). ───────────────────────────────────────────────── */
 
-/* Полоса табов — постоянный «хендл»bottom-sheet'а. */
+/* Полоса табов — постоянный «хендл»bottom-sheet'а.
+   Единая модель доступной высоты мобильного листа свойств (refactor,
+   закрывает класс багов «содержимое свойств наезжает на sticky-таббар /
+   не влезает в экран»). Лист — flex-колонка: фиксированный несжимаемый
+   head, фиксированный несжимаемый однострочный action-ряд и body,
+   который получает остаток и скроллится. Каждая высота, участвующая в
+   бюджете, — именованная custom property, чтобы модель была явной, а не
+   набором magic-чисел (26dvh/30dvh, 280px, 8px, 58px, 44px).
+
+     --props-head-h     : высота шапки листа (padding 8+8 + строка);
+     --props-actions-h  : высота компактного однострочного action-ряда
+                          (44px touch + паддинги/рамки ряда);
+     --props-min-control-h : одна touch-кнопка/поле (44px) — минимальная
+                          высота body, при которой последний контрол
+                          целиком попадает в видимую полосу;
+     --props-body-pad   : нижний scroll-padding body (воздух над таббаром).
+
+   Доступная высота листа = 100dvh − --mobile-tabbar-h − --kb-inset −
+   env(safe-area-inset-bottom) − отступы; head и actions фиксированы
+   (flex-shrink:0), body = остаток. На очень низком вьюпорте, когда
+   head+actions+min-control не влезают в кламп, поведение
+   детерминированное: body остаётся скроллируемым, кнопки НЕ уходят под
+   таббар (это закреплено тестом), а не «кнопки под таббаром». */
 :root {
     --mobile-tabbar-h: 52px;
+    --props-head-h: 36px;
+    --props-actions-h: 58px;
+    --props-min-control-h: 44px;
+    --props-body-pad: 8px;
+    /* Абсолютный потолок высоты листа свойств на высоких экранах (выше
+       280px dvh-доля растёт, а лист дальше не нужен — содержимое скроллится).
+       30dvh (канвас ≥60%, критерий #5) и --props-sheet-max-h вместе дают
+       кламп min(30dvh, --props-sheet-max-h). */
+    --props-sheet-max-h: 280px;
 }
 
 @media (max-width: 767px), (max-width: 1023px) and (orientation: landscape) {
@@ -1373,10 +1404,12 @@ body.file-drop-active::after {
         flex-direction: column;
         /* Холст при открытом листе свойств остаётся видимым ≥ 60%
            вьюпорта (критерий приёмки #5) — отсюда жёсткий кламп.
-           В портрете он поднимается до 30dvh (см. портретный блок ниже):
-           на узких экранах action-ряд оборачивается и в 26dvh не
-           помещался, уходя под таббар. */
-        max-height: min(26dvh, 280px);
+           В портрете он поднимается до 30dvh (см. ЕДИНЫЙ портретный блок
+           ниже): на узких экранах action-ряд оборачивается и в 26dvh не
+           помещался, уходя под таббар. В ландшафте кламп снимается
+           (max-height:none, полноэкранный drawer). Абсолютный потолок —
+           переменная модели --props-sheet-max-h. */
+        max-height: min(26dvh, var(--props-sheet-max-h));
     }
     .editor-root:not(.sheet-props) .block-props {
         display: none;
@@ -1428,19 +1461,49 @@ body.file-drop-active::after {
         border-right: none;
         border-bottom: none;
     }
-    /* Portrait only: the modal must clear the tab strip. The strip is the
-       always-visible handle of the bottom sheets, so the whole modal
-       container (dialog AND its dimming) sits above it — the tabs stay
-       visible AND tappable while the window is open (the strip is not
-       dimmed, so a tap switches the sheet instead of closing the modal;
-       setMobileSheet closes the modal itself). The dialog is a
-       position:relative flex item pinned to the container's bottom edge,
-       so the container's bottom offset already lifts it by the strip
-       height; --kb-inset then lifts it above the keyboard on top of that.
-       (The landscape branch below keeps the full-height drawer geometry —
-       there the strip is a right-side handle and never sits under the
-       dialog, so nothing is reserved.) */
+    /* ── Портретная компоновка листа/модалки свойств — ЕДИНСТВЕННОЕ
+       авторитетное место (refactor) ───────────────────────────────────
+       Раньше правила были размазаны по двум отдельным
+       @media (max-width:767px) and (orientation:portrait) блокам (модалка
+       и лист/ряд кнопок) и перекрывались по каскаду. Сведены в один блок;
+       фактические высоты не меняются (сверено замерами до/после).
+
+       Модель высоты (см. :root выше): лист — flex-колонка с фиксированным
+       несжимаемым head (--props-head-h) и фиксированным несжимаемым
+       однострочным action-рядом (--props-actions-h); body получает остаток
+       и скроллится с scroll-padding-bottom = --props-body-pad, чтобы
+       последний контрол всегда доставался ВЫШЕ таббара. Кламп листа —
+       min(30dvh, 280px): 30dvh сохраняет ≥60% холста (критерий #5),
+       280px — абсолютный потолок на высоких экранах.
+
+       Инварианты, которые этот блок закрепляет (нельзя откатывать):
+         #21 — лист/модалка поднимаются над табами и клавиатурой
+               (--mobile-tabbar-h, --kb-inset), полоса табов не под окном;
+         #22 — модалка всех свойств не перекрывает таббар (bottom контейнера
+               и max-height диалога вычитают --mobile-tabbar-h);
+         #24 — head/actions → flex-shrink:0, кламп ≥30dvh, ряд кнопок
+               заполнения не под таббаром;
+         #25 — action-ряд → flex-wrap:nowrap (один ряд ≈--props-actions-h),
+               кнопки min-width:0 + text-overflow:ellipsis (полное имя в
+               title), touch-высота 44px; body → scroll-padding-bottom.
+
+       Крайний случай очень низкого вьюпорта (300×420): head(36)+
+       actions(58)+min-control(44)+pad(8)=146px > 30dvh(126px) — инвариант
+       «≥60% холста» математически несовместим с «последний контрол целиком
+       достижим» на 420px. Детерминированное разрешение (закреплено тестом
+       e2e test_props_sheet_clears_tabbar_on_very_low_viewport): кнопки НЕ
+       уходят под таббар (head/actions pin + кламп), body остаётся
+       скроллируемым; центр последнего контрола может остаться под
+       action-рядом — это осознанный компромисс, а не «кнопки под таббаром».
+       Landscape не трогается (полноэкранный drawer, max-height:none). */
     @media (max-width: 767px) and (orientation: portrait) {
+        /* Модалка всех свойств: весь контейнер (диалог И затемнение) садится
+           над полосой табов — табы остаются видимыми и тапабельными при
+           открытом окне (полоса не затемнена, тап переключает лист;
+           setMobileSheet закрывает саму модалку). Диалог — position:relative
+           flex-item, прижатый к нижнему краю контейнера, поэтому bottom
+           контейнера уже поднимает его на высоту полосы; --kb-inset поднимает
+           над клавиатурой поверх этого. */
         .props-modal {
             bottom: calc(var(--mobile-tabbar-h) + env(safe-area-inset-bottom));
         }
@@ -1451,47 +1514,13 @@ body.file-drop-active::after {
             max-height: calc(100dvh - 96px - var(--mobile-tabbar-h)
                          - var(--kb-inset, 0px) - env(safe-area-inset-bottom));
         }
-    }
-    /* Portrait only: the properties sheet's action row (Duplicate / Copy /
-       Delete / Edit text / Properties) must stay fully visible and tappable
-       ABOVE the tab strip at narrow widths. The sheet is a flex column with
-       a hard max-height; on a 300px portrait screen the five buttons wrap to
-       three rows (~108px) and, together with the head (~45px), overflow the
-       26dvh cap (145.6px on 560px). The default flex-shrink:1 lets the
-       action row shrink only to its wrap content, so the column overflows
-       downward and the action row's bottom lands on (and under) the sticky
-       tab strip — measured overlap −7.6px at 300×560, −5.5px at 320×568.
-       Fix: pin the head and the action row to the top of the sheet
-       (flex-shrink:0) so the body scrolls under them, and raise the cap to
-       30dvh so head + action row + a scrollable body all fit. The landscape
-       branch is untouched (the drawer there is full-height, max-height:none,
-       and the strip is a right-side handle that never sits under the row).
-       --kb-inset and env(safe-area-inset-bottom) are already subtracted by
-       the sheet's bottom offset in the combined mobile block above. */
-    /* Portrait only (third iteration of the same chain): pinning the row
-       saved it from the strip but turned it into the sheet's height hog.
-       A line block's body holds a labelled select control (the Arrows
-       end-cap picker) that is 48px tall (29px select + 16px label + gap).
-       With the wrapped row (measured 108px at 300px) plus the head (36px),
-       the 30dvh cap (168px on 560px) leaves the body 22.8px of client
-       height: the body IS scrollable (scrollHeight 207) but the last
-       control can never be scrolled fully into the visible band — at max
-       scrollTop its centre still sits under the pinned action row
-       (elementFromPoint -> block-props__actions), so the end-cap select is
-       unreachable. Fix: on narrow portrait screens the action row is a
-       single compact row — nowrap with the buttons shrinking (min-width:0)
-       and their labels ellipsized (the title attribute keeps the full
-       name). Measured 58px instead of 108px, which leaves the body 73px:
-       enough for the 48px control to scroll fully above the strip. The
-       buttons keep the 44px touch height and stay inside the panel (a
-       horizontally scrollable row instead would let the last button hang
-       past the panel border — the PR #18 shape). flex-shrink:0 on the row
-       itself stays (the #24 invariant); only the buttons shrink inside it.
-       Landscape keeps the wrapping row (the drawer is full-height). */
-    @media (max-width: 767px) and (orientation: portrait) {
+        /* Лист свойств: кламп 30dvh (≥60% холста, критерий #5) с абсолютным
+           потолком --props-sheet-max-h. Обе величины — переменные модели. */
         .block-props {
-            max-height: min(30dvh, 280px);
+            max-height: min(30dvh, var(--props-sheet-max-h));
         }
+        /* head и actions — фиксированные несжимаемые высоты (бюджет модели);
+           body скроллится под ними. */
         .block-props__head {
             flex-shrink: 0;
         }
@@ -1515,11 +1544,11 @@ body.file-drop-active::after {
             overflow: hidden;
             text-overflow: ellipsis;
         }
-        /* The body's scroll container must keep a bottom breathing room
-           even when the sheet is at its cap: the last control lands above
-           the strip, not flush against the sheet's bottom border. */
+        /* Тело получает остаток и скроллится; нижний scroll-padding =
+           --props-body-pad, чтобы последний контрол доставался с воздухом
+           над таббаром, а не впритык в нижнюю границу листа. */
         .block-props__body {
-            scroll-padding-bottom: 8px;
+            scroll-padding-bottom: var(--props-body-pad);
         }
     }
     /* Шапка — хендл свайпа вниз (touch-action: none — жест не должен
