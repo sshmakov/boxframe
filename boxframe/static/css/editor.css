@@ -1372,7 +1372,10 @@ body.file-drop-active::after {
         display: flex;
         flex-direction: column;
         /* Холст при открытом листе свойств остаётся видимым ≥ 60%
-           вьюпорта (критерий приёмки #5) — отсюда жёсткий кламп. */
+           вьюпорта (критерий приёмки #5) — отсюда жёсткий кламп.
+           В портрете он поднимается до 30dvh (см. портретный блок ниже):
+           на узких экранах action-ряд оборачивается и в 26dvh не
+           помещался, уходя под таббар. */
         max-height: min(26dvh, 280px);
     }
     .editor-root:not(.sheet-props) .block-props {
@@ -1447,6 +1450,34 @@ body.file-drop-active::after {
                          - var(--kb-inset, 0px) - env(safe-area-inset-bottom));
             max-height: calc(100dvh - 96px - var(--mobile-tabbar-h)
                          - var(--kb-inset, 0px) - env(safe-area-inset-bottom));
+        }
+    }
+    /* Portrait only: the properties sheet's action row (Duplicate / Copy /
+       Delete / Edit text / Properties) must stay fully visible and tappable
+       ABOVE the tab strip at narrow widths. The sheet is a flex column with
+       a hard max-height; on a 300px portrait screen the five buttons wrap to
+       three rows (~108px) and, together with the head (~45px), overflow the
+       26dvh cap (145.6px on 560px). The default flex-shrink:1 lets the
+       action row shrink only to its wrap content, so the column overflows
+       downward and the action row's bottom lands on (and under) the sticky
+       tab strip — measured overlap −7.6px at 300×560, −5.5px at 320×568.
+       Fix: pin the head and the action row to the top of the sheet
+       (flex-shrink:0) so the body scrolls under them, and raise the cap to
+       30dvh so head + action row + a scrollable body all fit. The landscape
+       branch is untouched (the drawer there is full-height, max-height:none,
+       and the strip is a right-side handle that never sits under the row).
+       --kb-inset and env(safe-area-inset-bottom) are already subtracted by
+       the sheet's bottom offset in the combined mobile block above. */
+    @media (max-width: 767px) and (orientation: portrait) {
+        .block-props {
+            max-height: min(30dvh, 280px);
+        }
+        .block-props__head {
+            flex-shrink: 0;
+        }
+        .block-props__actions {
+            flex-shrink: 0;
+            margin: 0 8px;
         }
     }
     /* Шапка — хендл свайпа вниз (touch-action: none — жест не должен
