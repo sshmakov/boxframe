@@ -849,6 +849,214 @@ def test_props_sheet_line_end_cap_reachable_at_300px(playwright, browser):
             requests.delete(f"{BASE_URL}/api/test/cleanup", timeout=5)
 
 
+def test_props_sheet_last_control_clears_tabbar_all_profiles(playwright, browser):
+    """The unified height model: on every portrait profile the LAST control of
+    the properties sheet body is fully visible and hit-testable ABOVE the tab
+    strip after scrolling the body to its end — for both the longest field set
+    (a line/hline block: the Arrows end-cap select) and a box block (its last
+    body control is a style button). This is the readiness criterion stated in
+    the task: no control of the sheet sits below the tab strip's top edge
+    (elementFromPoint returns the control itself, not the action row / tabbar).
+
+    Landscape is a negative control: the drawer is full-height (max-height:none)
+    and the strip is a right-side handle, so the portrait-only compact model
+    must not leak (the wrapping action row stays)."""
+    # (width, height, is_landscape)
+    cases = [
+        (300, 560, False),
+        (300, 640, False),
+        (320, 568, False),
+        (360, 640, False),
+        (390, 844, False),
+        (560, 300, True),    # landscape control (must not regress)
+    ]
+    blocks = [
+        ("line", {"block_type": "hline", "x": 2, "y": 4, "width": 20, "height": 1}),
+        ("box", {"block_type": "box", "x": 2, "y": 2, "width": 16, "height": 6}),
+    ]
+    for width, height, landscape in cases:
+        context = browser.new_context(
+            viewport={"width": width, "height": height},
+            is_mobile=True, has_touch=True,
+        )
+        page = context.new_page()
+        try:
+            for label, spec in blocks:
+                _, (bid,) = _create_layout_with_block(page, [spec])
+                _select_block(page, bid)
+                panel = page.locator(".block-props")
+                expect(panel).to_be_visible()
+                body = page.locator(".block-props__body")
+                tabs = page.locator(".mobile-tabs")
+                expect(tabs).to_be_visible()
+
+                if landscape:
+                    max_h = page.evaluate(
+                        "() => getComputedStyle(document.querySelector('.block-props')).maxHeight")
+                    assert max_h == "none", (
+                        f"landscape {width}x{height} {label}: drawer must stay full-height "
+                        f"(max-height:none), got {max_h!r}")
+                    wrap = page.evaluate(
+                        "() => getComputedStyle(document.querySelector('.block-props__actions')).flexWrap")
+                    assert wrap == "wrap", (
+                        f"landscape {width}x{height} {label}: the drawer lost flex-wrap "
+                        f"(got {wrap!r}) — the portrait compact model leaked into landscape")
+                    continue
+
+                # ── portrait: PROGRAMMATIC scroll to the end, hit-test the last control ──
+                state = page.evaluate(
+                    """() => {
+                        const body = document.querySelector('.block-props__body');
+                        body.scrollTop = body.scrollHeight;
+                        const ctrls = body.querySelectorAll('input, select, textarea, button');
+                        const last = ctrls[ctrls.length - 1];
+                        const r = last.getBoundingClientRect();
+                        const band = body.getBoundingClientRect();
+                        const strip = document.querySelector('.mobile-tabs').getBoundingClientRect();
+                        const sheet = document.querySelector('.block-props').getBoundingClientRect();
+                        const hit = document.elementFromPoint(
+                            Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
+                        return {
+                            bodyClientH: body.clientHeight, bodyScrollH: body.scrollHeight,
+                            lastBottom: r.bottom, lastTop: r.top,
+                            bandTop: band.top, bandBottom: band.bottom,
+                            stripTop: strip.top, sheetBottom: sheet.bottom,
+                            hitTag: hit ? (String(hit.className) || hit.tagName) : null,
+                            hitIsControl: hit ? (hit === last || last.contains(hit) || hit.contains(last)) : false,
+                        };
+                    }"""
+                )
+                # The sheet never sinks under the strip.
+                assert state["sheetBottom"] <= state["stripTop"] + 1, (
+                    f"{width}x{height} {label}: the sheet bottom ({state['sheetBottom']:.1f}) "
+                    f"sinks under the tab strip (top {state['stripTop']:.1f})")
+                # The body has real height (>= one control) on standard profiles.
+                assert state["bodyClientH"] >= 44, (
+                    f"{width}x{height} {label}: body client height {state['bodyClientH']} "
+                    "is shorter than one 44px control")
+                # The last control's bottom clears the strip top.
+                assert state["lastBottom"] <= state["stripTop"] + 1, (
+                    f"{width}x{height} {label}: the last control bottom ({state['lastBottom']:.1f}) "
+                    f"stays under the tab strip (top {state['stripTop']:.1f}) after scrolling to end")
+                # The last control is fully inside the visible band.
+                assert state["lastTop"] >= state["bandTop"] - 1 and state["lastBottom"] <= state["bandBottom"] + 1, (
+                    f"{width}x{height} {label}: the last control is clipped after scrolling to end "
+                    f"(control {state['lastTop']:.1f}..{state['lastBottom']:.1f}, band "
+                    f"{state['bandTop']:.1f}..{state['bandBottom']:.1f})")
+                # Hit-test: the control itself receives the pointer, not the action row / tabbar.
+                assert state["hitIsControl"], (
+                    f"{width}x{height} {label}: the last control centre is not tappable after "
+                    f"programmatic scroll to end: elementFromPoint -> {state['hitTag']!r}")
+
+                # ── WHEEL scroll from the top must reach the same state ──
+                page.evaluate("() => { document.querySelector('.block-props__body').scrollTop = 0; }")
+                pbox = panel.bounding_box()
+                body_box = body.bounding_box()
+                page.mouse.move(pbox["x"] + pbox["width"] / 2,
+                                (body_box["y"] + body_box["y"] + body_box["height"]) / 2)
+                page.mouse.wheel(0, 800)
+                page.wait_for_timeout(150)
+                wheel = page.evaluate(
+                    """() => {
+                        const body = document.querySelector('.block-props__body');
+                        const ctrls = body.querySelectorAll('input, select, textarea, button');
+                        const last = ctrls[ctrls.length - 1];
+                        const r = last.getBoundingClientRect();
+                        const band = body.getBoundingClientRect();
+                        const strip = document.querySelector('.mobile-tabs').getBoundingClientRect();
+                        const hit = document.elementFromPoint(
+                            Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
+                        return {
+                            scrollTop: body.scrollTop,
+                            maxScroll: body.scrollHeight - body.clientHeight,
+                            clipped: r.top < band.top - 1 || r.bottom > band.bottom + 1,
+                            lastBottom: r.bottom, stripTop: strip.top,
+                            hitTag: hit ? (String(hit.className) || hit.tagName) : null,
+                            hitIsControl: hit ? (hit === last || last.contains(hit) || hit.contains(last)) : false,
+                        };
+                    }"""
+                )
+                assert wheel["scrollTop"] >= wheel["maxScroll"] - 1, (
+                    f"{width}x{height} {label}: wheel-scroll did not reach the end "
+                    f"(scrollTop {wheel['scrollTop']} of {wheel['maxScroll']})")
+                assert not wheel["clipped"], (
+                    f"{width}x{height} {label}: wheel-scroll cannot bring the last control fully into view")
+                assert wheel["lastBottom"] <= wheel["stripTop"] + 1, (
+                    f"{width}x{height} {label}: after wheel-scroll the last control bottom "
+                    f"({wheel['lastBottom']:.1f}) is under the tab strip (top {wheel['stripTop']:.1f})")
+                assert wheel["hitIsControl"], (
+                    f"{width}x{height} {label}: the last control centre is not tappable after a wheel "
+                    f"scroll: elementFromPoint -> {wheel['hitTag']!r}")
+        finally:
+            context.close()
+            requests.delete(f"{BASE_URL}/api/test/cleanup", timeout=5)
+
+
+def test_props_sheet_clears_tabbar_on_very_low_viewport(playwright, browser):
+    """Very low portrait viewport (300×420): the height budget is
+    mathematically over-subscribed — head (36px) + single-row actions (58px)
+    + one control (44px) + scroll padding (8px) = 146px exceeds the 30dvh cap
+    (126px on 420px). The canvas >= 60% invariant (#5, locked by
+    test_properties_panel_is_a_bottom_sheet_on_mobile: cap <= 30dvh) and the
+    #24/#25 pins (head/actions flex-shrink:0) together make the last control's
+    CENTRE unreachable at 420px height.
+
+    The deterministic resolution (this test locks it, NOT "buttons under the
+    tabbar"): the action row and the sheet NEVER sink under the tab strip, and
+    the body stays scrollable. The primary bug class — the action buttons
+    sliding under the sticky tabbar — is closed even at the extreme viewport.
+    """
+    context = browser.new_context(viewport={"width": 300, "height": 420},
+                                  is_mobile=True, has_touch=True)
+    page = context.new_page()
+    try:
+        _, (bid,) = _create_layout_with_block(page, [
+            {"block_type": "box", "x": 2, "y": 2, "width": 16, "height": 6},
+        ])
+        _select_block(page, bid)
+        panel = page.locator(".block-props")
+        expect(panel).to_be_visible()
+        state = page.evaluate(
+            """() => {
+                const body = document.querySelector('.block-props__body');
+                const strip = document.querySelector('.mobile-tabs').getBoundingClientRect();
+                const sheet = document.querySelector('.block-props').getBoundingClientRect();
+                const actions = document.querySelector('.block-props__actions').getBoundingClientRect();
+                const head = document.querySelector('.block-props__head').getBoundingClientRect();
+                const cs = getComputedStyle(body);
+                return {
+                    stripTop: strip.top, sheetBottom: sheet.bottom,
+                    actionsBottom: actions.bottom, actionsTop: actions.top,
+                    headBottom: head.bottom,
+                    bodyClientH: body.clientHeight, bodyScrollH: body.scrollHeight,
+                    overflowY: cs.overflowY,
+                };
+            }"""
+        )
+        # The sheet never sinks under the strip.
+        assert state["sheetBottom"] <= state["stripTop"] + 1, (
+            f"300x420: the sheet bottom ({state['sheetBottom']:.1f}) sinks under the tab "
+            f"strip (top {state['stripTop']:.1f})")
+        # PRIMARY bug class closed: the action buttons stay above the tabbar.
+        assert state["actionsBottom"] <= state["stripTop"] + 1, (
+            f"300x420: the action row bottom ({state['actionsBottom']:.1f}) is under the tab "
+            f"strip (top {state['stripTop']:.1f}) — regression of #24 at the extreme viewport")
+        # head + actions are stacked above the body, both clear of the strip.
+        assert state["headBottom"] <= state["actionsTop"] + 1, (
+            "300x420: the head and action row overlap (the column budget is broken)")
+        # The body stays scrollable (content is reachable by scrolling, even if
+        # the very last control's centre can't fully clear the pinned actions at
+        # this extreme height — the documented, test-locked conflict).
+        assert state["overflowY"] in ("auto", "scroll"), (
+            f"300x420: the body is not scrollable (overflow-y: {state['overflowY']!r})")
+        assert state["bodyScrollH"] > state["bodyClientH"], (
+            f"300x420: the body is not actually scrollable "
+            f"(clientH {state['bodyClientH']} vs scrollH {state['bodyScrollH']})")
+    finally:
+        context.close()
+        requests.delete(f"{BASE_URL}/api/test/cleanup", timeout=5)
+
+
 def test_desktop_layout_unchanged(page: Page):
     """The desktop editor keeps the sidebar column and the floating panel
     (the mobile rules live only under media queries)."""
