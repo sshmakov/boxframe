@@ -1468,6 +1468,26 @@ body.file-drop-active::after {
        and the strip is a right-side handle that never sits under the row).
        --kb-inset and env(safe-area-inset-bottom) are already subtracted by
        the sheet's bottom offset in the combined mobile block above. */
+    /* Portrait only (third iteration of the same chain): pinning the row
+       saved it from the strip but turned it into the sheet's height hog.
+       A line block's body holds a labelled select control (the Arrows
+       end-cap picker) that is 48px tall (29px select + 16px label + gap).
+       With the wrapped row (measured 108px at 300px) plus the head (36px),
+       the 30dvh cap (168px on 560px) leaves the body 22.8px of client
+       height: the body IS scrollable (scrollHeight 207) but the last
+       control can never be scrolled fully into the visible band — at max
+       scrollTop its centre still sits under the pinned action row
+       (elementFromPoint -> block-props__actions), so the end-cap select is
+       unreachable. Fix: on narrow portrait screens the action row is a
+       single compact row — nowrap with the buttons shrinking (min-width:0)
+       and their labels ellipsized (the title attribute keeps the full
+       name). Measured 58px instead of 108px, which leaves the body 73px:
+       enough for the 48px control to scroll fully above the strip. The
+       buttons keep the 44px touch height and stay inside the panel (a
+       horizontally scrollable row instead would let the last button hang
+       past the panel border — the PR #18 shape). flex-shrink:0 on the row
+       itself stays (the #24 invariant); only the buttons shrink inside it.
+       Landscape keeps the wrapping row (the drawer is full-height). */
     @media (max-width: 767px) and (orientation: portrait) {
         .block-props {
             max-height: min(30dvh, 280px);
@@ -1477,7 +1497,29 @@ body.file-drop-active::after {
         }
         .block-props__actions {
             flex-shrink: 0;
+            flex-wrap: nowrap;
             margin: 0 8px;
+        }
+        .block-props__actions .action-btn {
+            flex: 0 1 auto;
+            min-width: 0;
+            /* text-overflow only applies to a block container: the base
+               rule makes the button a flex box (centering only — its label
+               is a single text node), so on the narrow portrait row it
+               becomes a centered block with the label vertically centered
+               by line-height (44px − 2×5px padding − 2×1px border = 32px
+               content box, the touch height from the sm rule is kept). */
+            display: block;
+            text-align: center;
+            line-height: 32px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        /* The body's scroll container must keep a bottom breathing room
+           even when the sheet is at its cap: the last control lands above
+           the strip, not flush against the sheet's bottom border. */
+        .block-props__body {
+            scroll-padding-bottom: 8px;
         }
     }
     /* Шапка — хендл свайпа вниз (touch-action: none — жест не должен

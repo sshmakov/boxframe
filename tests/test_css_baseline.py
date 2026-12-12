@@ -601,6 +601,69 @@ def test_props_actions_row_clears_the_tab_strip_in_portrait():
         "the landscape drawer must keep the default action-row flex-shrink (fix is portrait-only)"
 
 
+def test_props_action_row_is_a_compact_single_row_in_portrait():
+    """In portrait the properties sheet's action row is a single compact
+    row (nowrap + ellipsized buttons), so it cannot eat the sheet's whole
+    height and leave the scrollable body shorter than one property control.
+
+    This is the third iteration of the mobile overlay chain. Fix #24 pinned
+    the head and the action row to the top of the sheet (flex-shrink:0) and
+    capped the sheet at 30dvh — that saved the row from the tab strip but
+    turned it into the sheet's height hog: at 300px the five buttons wrapped
+    to ~108px, the head costs ~36px, so the 168px cap left the body 22.8px
+    of client height while a labelled select control (the Arrows end-cap
+    picker of a line block) is 48px tall. The body was scrollable in
+    principle but the last control could never be scrolled fully into the
+    visible band — its centre stayed under the pinned action row, so the
+    end-cap select was unreachable (elementFromPoint -> block-props__actions).
+
+    The invariant: the portrait action row must not wrap (nowrap) and its
+    buttons must be able to shrink inside it (min-width:0 + ellipsis) — the
+    row keeps flex-shrink:0 (the #24 pin), only the buttons give. The
+    landscape branch must keep the wrapping row (the drawer is full-height,
+    nothing to compact). Behavioural coverage (rect + elementFromPoint on
+    the end-cap select after scrolling the body to its end) lives in
+    tests/e2e/test_mobile_layout.py.
+    """
+    body = _mobile_media_body()
+    portrait_bodies = re.findall(
+        r"@media\s*\(max-width:\s*767px\)\s*and\s*\(orientation:\s*portrait\)\s*\{(.*?)\n    \}",
+        body, re.DOTALL,
+    )
+    assert portrait_bodies, \
+        "no portrait-only @media override inside the mobile block"
+    pbody = "\n".join(portrait_bodies)
+
+    actions = re.search(r"\.block-props__actions\s*\{([^}]*)\}", pbody)
+    assert actions, "the portrait block must override .block-props__actions"
+    assert re.search(r"flex-wrap:\s*nowrap;", actions.group(1)), (
+        "the portrait action row must be a single row (flex-wrap:nowrap): a "
+        "wrapped row (measured 108px at 300px) leaves the sheet body shorter "
+        "than one property control, so the last control is unreachable")
+    # The #24 pin must survive: the row itself never shrinks into the strip.
+    assert re.search(r"flex-shrink:\s*0;", actions.group(1)), \
+        "the portrait action row must stay flex-shrink:0 (the #24 invariant)"
+
+    btn = re.search(r"\.block-props__actions\s+\.action-btn\s*\{([^}]*)\}", pbody)
+    assert btn, ("the portrait block must override the action-row buttons "
+                 "(they have to shrink inside the single row)")
+    assert re.search(r"min-width:\s*0;", btn.group(1)), (
+        "the portrait action buttons must have min-width:0 (otherwise they "
+        "cannot shrink and the single row overflows the panel)")
+    assert re.search(r"text-overflow:\s*ellipsis;", btn.group(1)), (
+        "the portrait action buttons must ellipsize their label (the row must "
+        "not scroll sideways and leave a button hanging past the panel edge)")
+
+    # Landscape keeps the wrapping row (the drawer is full-height).
+    landscape = re.search(
+        r"@media\s*\(max-width:\s*1023px\)\s*and\s*\(orientation:\s*landscape\)\s*\{(.*?)\n\}",
+        EDITOR_CSS, re.DOTALL,
+    )
+    assert landscape, "no landscape @media block (the drawer geometry must stay as-is)"
+    assert not re.search(r"\.block-props__actions\s*\{[^}]*flex-wrap:\s*nowrap", landscape.group(1)), \
+        "the landscape drawer must keep the wrapping action row (the compact row is portrait-only)"
+
+
 def test_editor_markup_has_mobile_sheets_and_labels():
     """Both entry templates carry the tab strip, the icon/label twins and
     the aria-labels that make the icon-only header accessible."""

@@ -644,6 +644,211 @@ def test_props_actions_row_clears_the_tab_strip_at_300px(playwright, browser):
             requests.delete(f"{BASE_URL}/api/test/cleanup", timeout=5)
 
 
+def test_props_sheet_line_end_cap_reachable_at_300px(playwright, browser):
+    """A line block's end-cap control (the Arrows ``End`` select) is fully
+    visible and tappable in the properties sheet on a narrow portrait
+    screen — directly or after scrolling the sheet body to its end.
+
+    The task bug (third iteration of the mobile overlay chain): fix #24
+    pinned the sheet head and the action row to the top of the sheet
+    (flex-shrink:0) and capped the sheet at 30dvh. At 300px the five action
+    buttons wrap to two/three rows (measured 108px) and the head costs
+    ~36px, so on a 560px viewport the cap (168px) leaves the body only
+    22.8px of client height while a labelled select control is 48px tall
+    (29px select + 16px label + gap). The body is technically scrollable
+    (scrollHeight 207 > clientHeight 23) but the last control can never be
+    scrolled fully into the visible band: at max scrollTop its centre still
+    sits under the pinned action row — elementFromPoint returned
+    ``block-props__actions``, so the end-cap select was unreachable.
+
+    The fix keeps the #24 pin (no flex-shrink:1 back) and makes the action
+    row a single compact row on narrow portrait screens (nowrap + ellipsis,
+    measured 58px instead of 108px), which leaves the body ~73px — enough
+    for the 48px control to be scrolled fully above the tab strip.
+
+    Landscape is asserted only to be un-regressed: the drawer there keeps
+    the wrapping action row (the portrait-only compact row must not leak).
+    """
+    # (width, height, is_landscape)
+    cases = [
+        (300, 560, False),   # the reported failing profile
+        (300, 640, False),
+        (320, 568, False),
+        (360, 640, False),
+        (390, 844, False),
+        (560, 300, True),    # landscape control (must not regress)
+    ]
+    for width, height, landscape in cases:
+        context = browser.new_context(
+            viewport={"width": width, "height": height},
+            is_mobile=True, has_touch=True,
+        )
+        page = context.new_page()
+        try:
+            _, (line_id,) = _create_layout_with_block(page, [
+                {"block_type": "hline", "x": 2, "y": 4, "width": 20, "height": 1},
+            ])
+            _select_block(page, line_id)
+
+            panel = page.locator(".block-props")
+            expect(panel).to_be_visible()
+            body = page.locator(".block-props__body")
+            tabs = page.locator(".mobile-tabs")
+            expect(tabs).to_be_visible()
+
+            # The end-cap control: the ``End`` select of the Arrows section.
+            end_cap = page.locator(
+                '.block-props__body .props-section[data-section="Arrows"] '
+                "label.prop:has(> span:text-is('End')) select"
+            )
+            expect(end_cap).to_be_attached()
+
+            if landscape:
+                # Negative control: the compact single-row action row is
+                # portrait-only. In landscape the drawer keeps the wrapping
+                # row and the full-height drawer geometry.
+                wrap = page.evaluate(
+                    "() => getComputedStyle(document.querySelector('.block-props__actions')).flexWrap"
+                )
+                assert wrap == "wrap", (
+                    f"landscape {width}x{height}: the drawer's action row lost "
+                    f"flex-wrap (got {wrap!r}) — the portrait compact row leaked into landscape"
+                )
+                max_h = page.evaluate(
+                    "() => getComputedStyle(document.querySelector('.block-props')).maxHeight"
+                )
+                assert max_h == "none", (
+                    f"landscape {width}x{height}: the drawer must stay full-height "
+                    f"(max-height:none), got {max_h!r}"
+                )
+                continue
+
+            # ── portrait ──
+            # (1) The sheet must not sink under the tab strip.
+            pbox = panel.bounding_box()
+            tabs_box = tabs.bounding_box()
+            assert pbox and tabs_box
+            panel_bottom = pbox["y"] + pbox["height"]
+            strip_top = tabs_box["y"]
+            assert panel_bottom <= strip_top + 1, (
+                f"{width}x{height}: the properties sheet bottom ({panel_bottom:.1f}) "
+                f"slips under the tab strip (top {strip_top:.1f})"
+            )
+
+            # (2) The body must be really scrollable (not hidden/clipped).
+            metrics = page.evaluate(
+                """() => {
+                    const body = document.querySelector('.block-props__body');
+                    const cs = getComputedStyle(body);
+                    const actions = document.querySelector('.block-props__actions');
+                    const head = document.querySelector('.block-props__head');
+                    const lab = [...document.querySelectorAll('.block-props__body label.prop')]
+                        .find(l => l.querySelector('span') && l.querySelector('span').textContent.trim() === 'End');
+                    const sel = lab ? lab.querySelector('select') : null;
+                    const sr = sel ? sel.getBoundingClientRect() : null;
+                    const lr = lab ? lab.getBoundingClientRect() : null;
+                    return {
+                        overflowY: cs.overflowY,
+                        bodyClientH: body.clientHeight, bodyScrollH: body.scrollHeight,
+                        bodyBottom: body.getBoundingClientRect().bottom,
+                        actionsH: actions.getBoundingClientRect().height,
+                        actionsBottom: actions.getBoundingClientRect().bottom,
+                        headH: head.getBoundingClientRect().height,
+                        controlH: lr ? lr.height : null,
+                        selectH: sr ? sr.height : null,
+                    };
+                }"""
+            )
+            assert metrics["overflowY"] in ("auto", "scroll"), (
+                f"{width}x{height}: the sheet body is not scrollable "
+                f"(overflow-y: {metrics['overflowY']!r})"
+            )
+            # The body must have real height: at least one full labelled
+            # control, otherwise the last control can never be scrolled
+            # fully into the visible band (the task bug: 22.8px < 48px).
+            assert metrics["bodyClientH"] >= metrics["controlH"], (
+                f"{width}x{height}: the sheet body is only {metrics['bodyClientH']:.1f}px tall "
+                f"while a property control is {metrics['controlH']:.1f}px — the last control "
+                "can never be fully visible (the action row eats the sheet: "
+                f"head {metrics['headH']:.1f}px + actions {metrics['actionsH']:.1f}px)"
+            )
+            # The action row itself must still clear the strip (invariant #24).
+            assert metrics["actionsBottom"] <= strip_top + 1, (
+                f"{width}x{height}: the action row bottom ({metrics['actionsBottom']:.1f}) "
+                f"is under the tab strip (top {strip_top:.1f}) — regression of #24"
+            )
+
+            # (3) Reachability: scroll the body to its end, then the end-cap
+            # select must be fully inside the visible band and hit-testable.
+            state = page.evaluate(
+                """() => {
+                    const body = document.querySelector('.block-props__body');
+                    body.scrollTop = body.scrollHeight;
+                    const lab = [...document.querySelectorAll('.block-props__body label.prop')]
+                        .find(l => l.querySelector('span') && l.querySelector('span').textContent.trim() === 'End');
+                    const sel = lab.querySelector('select');
+                    const r = sel.getBoundingClientRect();
+                    const band = body.getBoundingClientRect();
+                    const strip = document.querySelector('.mobile-tabs').getBoundingClientRect();
+                    const hit = document.elementFromPoint(
+                        Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
+                    return {
+                        scrollTop: body.scrollTop,
+                        maxScroll: body.scrollHeight - body.clientHeight,
+                        sel: {top: r.top, bottom: r.bottom, left: r.left, right: r.right},
+                        bandTop: band.top, bandBottom: band.bottom, stripTop: strip.top,
+                        hit: hit ? (String(hit.className) || hit.tagName) : null,
+                    };
+                }"""
+            )
+            sel = state["sel"]
+            assert sel["top"] >= state["bandTop"] - 1 and sel["bottom"] <= state["bandBottom"] + 1, (
+                f"{width}x{height}: after scrolling the body to its end the end-cap select is "
+                f"still clipped (select {sel['top']:.1f}..{sel['bottom']:.1f}, visible band "
+                f"{state['bandTop']:.1f}..{state['bandBottom']:.1f}) — the control is unreachable"
+            )
+            assert sel["bottom"] <= strip_top + 1, (
+                f"{width}x{height}: the end-cap select ({sel['bottom']:.1f}) sits under the "
+                f"tab strip (top {strip_top:.1f}) after scrolling to the end"
+            )
+            assert state["hit"] and "select" in state["hit"].lower(), (
+                f"{width}x{height}: the end-cap select centre is not tappable after "
+                f"scrolling to the end: elementFromPoint -> {state['hit']!r}"
+            )
+
+            # (4) A real user scroll (wheel over the body) must reach the same state.
+            page.mouse.move(pbox["x"] + pbox["width"] / 2,
+                            (metrics["actionsBottom"] + state["bandBottom"]) / 2)
+            page.mouse.wheel(0, 600)
+            page.wait_for_timeout(150)
+            wheel_state = page.evaluate(
+                """() => {
+                    const body = document.querySelector('.block-props__body');
+                    const lab = [...document.querySelectorAll('.block-props__body label.prop')]
+                        .find(l => l.querySelector('span') && l.querySelector('span').textContent.trim() === 'End');
+                    const sel = lab.querySelector('select');
+                    const r = sel.getBoundingClientRect();
+                    const band = body.getBoundingClientRect();
+                    const hit = document.elementFromPoint(
+                        Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2));
+                    return {scrollTop: body.scrollTop,
+                            clipped: r.top < band.top - 1 || r.bottom > band.bottom + 1,
+                            hit: hit ? (String(hit.className) || hit.tagName) : null};
+                }"""
+            )
+            assert not wheel_state["clipped"], (
+                f"{width}x{height}: wheel-scrolling the body cannot bring the end-cap select "
+                f"fully into view (scrollTop {wheel_state['scrollTop']})"
+            )
+            assert wheel_state["hit"] and "select" in wheel_state["hit"].lower(), (
+                f"{width}x{height}: the end-cap select is not tappable after a wheel "
+                f"scroll: elementFromPoint -> {wheel_state['hit']!r}"
+            )
+        finally:
+            context.close()
+            requests.delete(f"{BASE_URL}/api/test/cleanup", timeout=5)
+
+
 def test_desktop_layout_unchanged(page: Page):
     """The desktop editor keeps the sidebar column and the floating panel
     (the mobile rules live only under media queries)."""
